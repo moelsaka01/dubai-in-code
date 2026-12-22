@@ -6,6 +6,7 @@ import * as burjKhalifa from './burjKhalifa.js';
 import * as ainDubai from './ainDubai.js';
 import * as cayan from './cayan.js';
 import * as burjAlArab from './burjAlArab.js';
+import { BEACON } from '../world/buildings.js';
 import * as museumFuture from './museumFuture.js';
 
 const MODULES = { burjKhalifa, ainDubai, cayan, burjAlArab, museumFuture };
@@ -42,7 +43,7 @@ export function createLandmarks(env, data, beacons) {
     item.group.updateMatrixWorld(true);
     group.add(item.group);
     items.push(item);
-    for (const b of item.beacons) beacons.add(new THREE.Vector3(...b).applyMatrix4(item.group.matrixWorld).toArray());
+    for (const b of item.beacons) beacons.add(new THREE.Vector3(...b).applyMatrix4(item.group.matrixWorld).toArray(), BEACON);
     places[key] = { name: lm.name, x: place.x, north: place.north, height: lm.height };
   }
 

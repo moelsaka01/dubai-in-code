@@ -26,6 +26,9 @@ uniform highp sampler2DShadow uSunMap; // crisp shadow map around the camera (sr
 uniform mat4 uSunMatrix;               // world -> shadow map uv and depth
 uniform float uSunTexel;               // metres per shadow map texel
 uniform float uSunOn;
+uniform highp sampler2D uLightField; // ground irradiance from the street lamps, with mips (src/world/lightField.js)
+uniform mediump sampler2DArray uGround; // photographed ground, as a ratio to its mean, halved (src/world/facades.js)
+uniform vec4 uHole; // x0, z0, x1, z1: where src/world/downtown.js stands
 uniform sampler2D uCloudMap; // cloud cover of the layer overhead (src/world/clouds.js)
 `;
 
@@ -33,7 +36,12 @@ export const COMMON = /* glsl */ `
 ${ENV_UNIFORMS}
 
 const float FOG_FALLOFF = 1.0 / 700.0; // haze thins with height; e-folding at 700 m
+const float LAMP_LIGHT = 2.2;          // irradiance under a full-power lamp, scene units
 const float CITY_SPAN = 24000.0;       // the maps cover the 24 km tile grid, north up
+
+bool inHole(vec2 p) {
+  return p.x > uHole.x && p.x < uHole.z && p.y > uHole.y && p.y < uHole.w;
+}
 
 float hash11(float p) {
   p = fract(p * 0.1031);
@@ -150,6 +158,24 @@ float cityAO(vec3 p, vec4 info) {
   return 1.0 - 0.42 * occl;
 }
 
+// Light from the city's lamps at p, zero by day. rise = metres above the ground: higher up, a wall is lit by a
+// wider and wider patch of streets, which is a coarser mip, and ever more weakly.
+vec3 lampLight(vec3 p, float rise) {
+  vec2 uv = cityUv(p);
+  float lod = rise > 0.0 ? log2(1.0 + rise * 0.17) : 0.0;
+  return textureLod(uLightField, uv, lod).rgb * (LAMP_LIGHT * uNight * cityInside(uv) / (1.0 + rise * 0.045));
+}
+
+// Photographed ground, 1 on average. Layers: 0 sand, 1 pavers, 2 asphalt, 3 grass, 4 gravel, 5 rippled sand.
+// metres is the size of one tile. A second, turned and much larger copy hides the repeat.
+vec3 groundTex(vec2 p, float layer, float metres) {
+  vec3 a = texture(uGround, vec3(p / metres, layer)).rgb * 2.0;
+  // Joints and blades must not come back giant-sized, so pavers and grass get worn asphalt as their large copy.
+  float wide = layer == 1.0 || layer == 3.0 ? 4.0 : layer;
+  vec3 b = texture(uGround, vec3(mat2(0.8, 0.6, -0.6, 0.8) * p / (metres * 9.7), wide)).rgb * 2.0;
+  return a * mix(vec3(1.0), b, 0.6);
+}
+
 vec3 shade(vec3 albedo, vec3 n, float lit, float ao) {
   return albedo * (uLightColor * (max(dot(n, uLightDir), 0.0) * lit) + hemi(n) * ao);
 }
@@ -168,13 +194,14 @@ float fogTransmittance(vec3 wp) {
   float e0 = exp(-FOG_FALLOFF * h0);
   float e1 = exp(-FOG_FALLOFF * h1);
   float avg = abs(dh) > 1.0 ? (e0 - e1) / (FOG_FALLOFF * dh) : e0;
-  return exp(-uFogDensity * avg * len);
+  // The last kilometres go to haze entirely, so sea and desert meet the sky without a drawn line.
+  return exp(-uFogDensity * avg * len) * (1.0 - smoothstep(9000.0, 26000.0, len));
 }
 
 vec3 fogColor(vec3 wp) {
   vec2 hz = wp.xz - cameraPosition.xz;
   hz /= max(length(hz), 1e-3);
-  return skyColor(normalize(vec3(hz.x, 0.04, hz.y)));
+  return skyColor(normalize(vec3(hz.x, 0.012, hz.y)));
 }
 
 vec3 applyFog(vec3 col, vec3 wp) {

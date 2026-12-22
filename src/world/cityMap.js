@@ -210,6 +210,8 @@ export function createCityMap(renderer, env) {
       pass(max2Material, max2);
       pass(cityMaterial, cityRT);
       env.uniforms.uCityMap.value = cityRT.texture;
+      env.uniforms.uHeightMap.value = max1.texture;
+      env.uniforms.uTopMap.value = heightRT.texture;
 
       lastDir.copy(env.uniforms.uLightDir.value);
       shadowStrip(lastDir, 0, STRIPS);

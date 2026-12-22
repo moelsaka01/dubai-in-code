@@ -9,8 +9,11 @@ import { createRoads } from './world/roads.js';
 import { createTraffic } from './world/traffic.js';
 import { createProps } from './world/props.js';
 import { createCityMap } from './world/cityMap.js';
+import { loadFacades } from './world/facades.js';
+import { createLightField } from './world/lightField.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createClouds } from './world/clouds.js';
+import { loadDowntown, HOLE, inHole, nearHole } from './world/downtown.js';
 import { createFountain } from './world/fountain.js';
 import { createLandmarks } from './landmarks/index.js';
 import { openCity } from './data/loader.js';
@@ -95,12 +98,13 @@ export function createApp(canvas) {
   const props = createProps(env);
   const fountain = createFountain(env);
   scene.add(sky.object, water.object, land.object, roads.object, roads.casters, buildings.object, props.object, fountain.object);
-  let traffic = null, landmarks = null;
+  let traffic = null, landmarks = null, downtown = null;
 
   const post = createPost(renderer, scene, camera);
   const cityMap = createCityMap(renderer, env);
   const sunShadow = createSunShadow(renderer, env);
   const clouds = createClouds(renderer, env);
+  const lightField = createLightField(renderer, env, roads.lights);
 
   // ---- quality + resize ----
   let level = 'high';
@@ -259,6 +263,8 @@ export function createApp(canvas) {
     else controls.update(dt);
     const q = QUALITY[level];
     const usePost = q.post && !bare;
+    // With Downtown in front, the generic city is background: give its share of the frame to what is near.
+    const inTown = downtown && camera.position.y < 700 && nearHole(camera.position.x, camera.position.z, 700);
     sky.update(camera);
     // Crisp shadows near the camera. Its own pass over buildings, landmarks, bridge decks and trees.
     if (loaded && usePost) {
@@ -268,14 +274,16 @@ export function createApp(canvas) {
       if (trees) props.castOnly(); // props.update() below restores the cars and boats
       const hide = [sky.object, water.object, land.object, roads.object, traffic.object, buildings.beacons.object, fountain.object];
       if (!trees) hide.push(props.object);
-      sunShadow.update(scene, camera, hide, buildings, [roads.casters], q.shadowEvery);
+      if (downtown) hide.push(downtown.object);
+      sunShadow.update(scene, camera, hide, buildings, downtown ? [roads.casters, downtown.casters] : [roads.casters], inTown ? q.shadowEvery * 3 : q.shadowEvery);
     }
     else env.uniforms.uSunOn.value = 0;
-    buildings.update(camera, q.lodFar, q.plantFar);
+    if (downtown && loaded) downtown.update(scene, camera, buildings, [water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object]);
+    buildings.update(camera, inTown ? q.lodFar * 0.4 : q.lodFar, inTown ? 0 : q.plantFar);
     props.object.visible = q.props > 0;
-    if (q.props > 0) props.update(camera, q.props);
-    roads.update(camera, q.minorFar);
-    fountain.update(camera);
+    if (q.props > 0) props.update(camera, inTown ? q.props * 0.4 : q.props);
+    roads.update(camera, inTown ? q.minorFar * 0.6 : q.minorFar);
+    if (!downtown) fountain.update(camera);
     if (traffic) traffic.update(dt);
     if (landmarks) landmarks.update(dt);
     cityMap.update();
@@ -291,6 +299,14 @@ export function createApp(canvas) {
 
   // ---- data ----
   const ready = (async () => {
+    const facades = loadFacades(renderer, env); // in parallel with the city; awaited before the first full frame
+    facades.catch(() => {});
+    // The modelled Downtown: High only (it is 1.6 M triangles). If it cannot load, the generic city stays whole.
+    const modelled = level === 'high' ? loadDowntown(renderer, env).catch((err) => { console.error('[downtown]', err); return null; }) : null;
+    if (modelled) {
+      env.uniforms.uHole.value.set(...HOLE);
+      controls.street = inHole;
+    }
     const city = await openCity();
     landmarks = createLandmarks(env, city.landmarks, buildings.beacons);
     traffic = createTraffic(env, city.traffic, city.bridges);
@@ -314,11 +330,30 @@ export function createApp(canvas) {
     ui.setStatus(result.failed
       ? `${result.failed} of ${result.total} data files failed to load. See the console.`
       : `${count} buildings from OpenStreetMap. Drag to orbit, scroll to zoom, WASD to fly.`);
+    await facades;
+    const model = await modelled;
+    if (modelled && !model) {
+      env.uniforms.uHole.value.set(1e9, 1e9, -1e9, -1e9);
+      controls.street = null;
+    }
+    if (model) {
+      model.carve(buildings.object.children, landmarks.object.children[0]); // the first landmark is the Burj
+      fountain.object.visible = false;
+      scene.add(model.object, model.casters);
+      model.casters.visible = true;
+      model.object.visible = false;
+    }
     // Height, shadow and occlusion maps: every tile at full detail, without the layers that are not ground or buildings.
     buildings.update(camera, Infinity);
     cityMap.render(scene, [sky.object, water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object]);
+    lightField.render();
     props.addBoats(cityMap.waterMask());
     props.build();
+    if (model) {
+      model.casters.visible = false;
+      model.object.visible = true;
+      downtown = model;
+    }
     loaded = true;
     last = performance.now();
     tourPending = true; // the tour starts at the end of the first frame that has the city in it
@@ -332,6 +367,7 @@ export function createApp(canvas) {
   const app = {
     renderer, scene, camera, env, controls, tour, buildings, roads, props, ready, frame, cityMap, sunShadow, res, post,
     get landmarks() { return landmarks; },
+    get downtown() { return downtown; },
     setQuality,
     get quality() { return level; },
     /** Numbers for checks and the Phase 4 perf overlay. */

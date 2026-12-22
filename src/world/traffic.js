@@ -123,7 +123,8 @@ export function createTraffic(env, traffic, heights = { step: 8, traffic: [] }, 
       const e = ax + (bx - ax) * f + dn * c.lateral; // lateral offset to the right of travel
       const north = an + (bn - an) * f - de * c.lateral;
       const hs = c.s / heights.step, h0 = Math.floor(hs);
-      const up = l.lift[h0] + (l.lift[h0 + 1] - l.lift[h0]) * (hs - h0);
+      const h = env.uniforms.uHole.value, gone = e > h.x && e < h.z && -north > h.y && -north < h.w; // Downtown has its own cars
+      const up = gone ? -500 : l.lift[h0] + (l.lift[h0 + 1] - l.lift[h0]) * (hs - h0);
       P[3 * i] = e; P[3 * i + 1] = CAR_Y + up; P[3 * i + 2] = -north;
       D[2 * i] = de; D[2 * i + 1] = -dn;
       // Rotation about y that turns the car's +x axis to its heading, then the position (column-major).

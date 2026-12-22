@@ -84,6 +84,7 @@ for (const f of files) {
   maxTris = Math.max(maxTris, b.index.length / 3);
   roadTris += m.roads.index.length / 3;
   lights += m.roads.lights.length / 3;
+  if (m.roads.lamps.length / 4 !== m.roads.lights.length / 3) fail(`tile ${f}: lamps and lights differ in number`);
   beacons += b.beacons.length / 3;
   palms += m.props.palms.length / 4;
   trees += m.props.trees.length / 4;

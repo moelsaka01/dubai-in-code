@@ -3,3 +3,6 @@ dist/
 data/raw/
 *.log
 .DS_Store
+studio/
+bake/
+__pycache__/

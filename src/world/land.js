@@ -30,6 +30,7 @@ export function createLand(env) {
       varying float vKind;
 
       void main() {
+        if (inHole(vWorldPos.xz)) discard;
         vec4 info = cityInfo(vWorldPos);
         float isGreen = step(0.5, vKind) * (1.0 - step(1.5, vKind));
         float isBeach = step(1.5, vKind) * (1.0 - step(2.5, vKind));
@@ -43,8 +44,10 @@ export function createLand(env) {
         float urban = smoothstep(0.02, 0.30, info.a * 0.6 + info.b * 0.6);
         vec3 albedo = mix(sand, paved, urban * 0.85);
 
-        // Kept plain on purpose. Painted patterns (parking bays, plot lines) read as a printed texture from the
-        // air; soft tone changes read as ground. The only close-up detail is scrub on open sand.
+        // No painted patterns (parking bays, plot lines): they read as print from the air. The grain is photographed.
+        vec3 grain = mix(mix(vec3(1.0), groundTex(vWorldPos.xz + 30.0 * vnoise(vWorldPos.xz * 0.013), 0.0, 24.0), 0.5), groundTex(vWorldPos.xz, 1.0, 3.2), step(0.5, urban));
+        grain = mix(grain, groundTex(vWorldPos.xz, 3.0, 9.0), isGreen);
+        grain = mix(grain, mix(vec3(1.0), groundTex(vWorldPos.xz + 14.0 * vnoise(vWorldPos.xz * 0.02), 5.0, 41.0), 0.35), isBeach);
         vec2 pw = fwidth(vWorldPos.xz);
         float near = 1.0 - smoothstep(0.25, 1.4, max(pw.x, pw.y));
         albedo *= 0.94 + 0.12 * vnoise(vWorldPos.xz / 55.0 + 7.0);
@@ -58,6 +61,9 @@ export function createLand(env) {
         vec3 green = mix(vec3(0.10, 0.19, 0.06), vec3(0.17, 0.27, 0.09), tuft);
         albedo = mix(albedo, green, isGreen);
         albedo = mix(albedo, vec3(0.66, 0.59, 0.43) * (0.92 + 0.16 * drift), isBeach);
+        // Lawns are mown and watered in patches, and drying out at the edges.
+        albedo = mix(albedo, vec3(0.24, 0.23, 0.11), isGreen * smoothstep(0.55, 0.95, vnoise(vWorldPos.xz * 0.02 + 3.0)) * 0.7);
+        albedo *= grain;
         albedo = mix(albedo, vec3(0.30, 0.28, 0.25), wall);
 
         float lit = sunLight(vWorldPos, vec3(0.0, 1.0, 0.0));
@@ -65,8 +71,8 @@ export function createLand(env) {
         vec3 top = shade(albedo, vec3(0.0, 1.0, 0.0), lit, ao);
         vec3 side = albedo * (hemi(vec3(1.0, 0.0, 0.0)) + uLightColor * 0.35);
         vec3 col = mix(top, side, wall);
-        // Spill from the city's lights: strongest inside the built-up blocks.
-        col += albedo * vec3(1.0, 0.6, 0.3) * uNight * (0.02 + 0.10 * info.a + 0.22 * info.b) * (1.0 - wall);
+        // The lamps, plus their light scattered by the air and the walls around (a coarse mip of the same map).
+        col += albedo * (lampLight(vWorldPos, 0.0) + lampLight(vWorldPos, 60.0) * 0.9) * (1.0 - 0.6 * wall);
 
         col = applyFog(col, vWorldPos);
         gl_FragColor = vec4(col, 1.0);

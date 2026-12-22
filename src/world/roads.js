@@ -46,20 +46,20 @@ export function createRoads(env) {
       varying vec4 vInfo;
 
       void main() {
+        if (inHole(vWorldPos.xz)) discard;
         float cls = floor(vInfo.x + 0.5);
         float lanes = max(floor(vInfo.y + 0.5), 1.0);
         float oneway = step(3.5, mod(floor(vInfo.z + 0.5), 8.0));
         float hw = vInfo.w / 8.0;
         float x = vUv.x * hw; // metres from the centre line
         float rail = step(6.5, cls);
-        float major = 1.0 - step(2.5, cls); // motorway, trunk, primary
         float skirt = step(1.5, abs(vUv.x));
         if (uCasing > 0.5 && rail > 0.5) discard;
 
         // Sun-bleached asphalt is mid grey, not black; side streets are paler and dustier.
         vec3 albedo = mix(vec3(0.115, 0.115, 0.120), vec3(0.165, 0.158, 0.146), step(3.5, cls));
         albedo = mix(albedo, vec3(0.34, 0.33, 0.31), rail);
-        albedo *= 0.92 + 0.16 * vnoise(vWorldPos.xz * 0.04);
+        albedo *= (0.92 + 0.16 * vnoise(vWorldPos.xz * 0.04)) * groundTex(vWorldPos.xz, 2.0, 7.0);
 
         // Markings stay quiet: lane dashes on motorways and trunk roads, one centre line on two-way main
         // roads, and only where a pixel is small enough to resolve them.
@@ -82,11 +82,8 @@ export function createRoads(env) {
         vec3 n = mix(vec3(0.0, 1.0, 0.0), vec3(0.7, 0.2, 0.7), skirt);
         vec3 col = shade(albedo, normalize(n), sunLight(vWorldPos, vec3(0.0, 1.0, 0.0)), cityAO(vWorldPos, info));
 
-        // Night: pools of sodium light down the middle of the big roads, a faint wash on the rest.
-        float across = exp(-vUv.x * vUv.x * 1.6);
-        float pool = 0.62 + 0.38 * cos((vUv.y - 20.0) * (6.2832 / 40.0));
-        vec3 sodium = vec3(1.0, 0.56, 0.2);
-        col += sodium * uNight * (1.0 - rail) * (1.0 - skirt) * mix(0.07, 0.30 * across * pool, major * (1.0 - uCasing)) * mix(1.0, 1.6, uCasing);
+        // Night: the lamps, from the light field. A raised deck is lit by its own lamps, so it reads the same map.
+        col += albedo * lampLight(vWorldPos, 0.0) * mix(1.0, 0.35, skirt);
 
         col = applyFog(col, vWorldPos);
         gl_FragColor = vec4(col, 1.0);
@@ -96,7 +93,7 @@ export function createRoads(env) {
   });
   const casingMaterial = make(true), roadMaterial = make(false);
 
-  const lights = createLightPoints(env, { capacity: 60000, color: [3.0, 1.75, 0.7], size: 7 });
+  const lights = createLightPoints(env, { capacity: 260000, size: 1.3, power: 26 });
   group.add(lights.object);
 
   const tiles = [];
@@ -112,7 +109,7 @@ export function createRoads(env) {
     casters,
     lights,
     addTile(origin, d) {
-      lights.add(d.lights);
+      lights.add(d.lights, d.lamps);
       if (d.cast && d.cast.length) {
         const cg = new THREE.BufferGeometry();
         cg.setAttribute('position', new THREE.BufferAttribute(d.cast, 3));

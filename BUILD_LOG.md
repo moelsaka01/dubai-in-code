@@ -268,3 +268,62 @@ No slower within the noise (about ±1.5 ms between readings of the same code). T
 **Deployed:** https://github.com/moelsaka01/dubai-in-code, live at https://moelsaka01.github.io/dubai-in-code/. The first run failed only because Pages was not enabled; enabling it with the Actions source and re-running went green.
 
 **Not done / needs the owner:** the branch is `master` and the plan says `main`; the workflow accepts both. Fable 5.2 cache-write prices are unconfirmed (see Cost method). The clip in `LAUNCH.md` still has to be recorded.
+
+## Version 0.2.0 — realism (Opus 5.6, 2026-12-22)
+
+**Why:** viewers said the city looked like a Roblox game, above all at night. Four earlier passes had tuned shaders on plain boxes; this one changed what the boxes are made of and where the light comes from.
+
+**Done:**
+- **Night light lands on things.** 74,535 street lamps, coloured by district and spaced by road class, are splatted once into a 4096² light field that ground, roads, walls, trees and landmarks all read. Beacons went from large red balls to small bright points.
+- **Facades from Blender 5.3.1.** `blender/facades.py` models 17 wall modules (four bays by four floors, with frames, balconies, AC units, curtains and furnished rooms) and renders them with Cycles. The shader marches their depth map toward the eye and the sun. The maps are 0.9 MB together.
+- **Reflections of the city.** Tall glass and the water walk the reflected ray over the city height map.
+- **Burj Khalifa** is a bundle of tubes that stop one by one in a spiral, floodlit from its terraces. 3,164 triangles, one draw call.
+- **Ground** uses six CC0 photographs from Poly Haven as grain. Tone mapping is AgX; the last kilometres fade into haze.
+- **Tools:** `scripts/shots.mjs` (fixed views and frame times) and `scripts/sheet.py` (before and after).
+
+**Frame time** (1280x720, High, governor off, Iris Xe, median ms):
+
+| | burjNight | marinaNight | szrNight | lowNight | marinaDay | burjDay | marinaDusk | arabGold |
+|---|---|---|---|---|---|---|---|---|
+| v0.1 | 12.0 | 13.6 | 11.5 | 12.2 | 13.4 | 12.2 | 15.9 | 12.4 |
+| v0.2 | 13.1 | 14.5 | 12.9 | 15.8 | 14.5 | 11.8 | 15.8 | 11.6 |
+
+Those two rows were taken an hour apart. Alternating the two versions at the Marina gave v0.2 about 2 to 4 ms more per frame, which is the figure to trust.
+
+**What went wrong:**
+- Round towers lit up floor by floor as solid rings: walls under 2 m got no window bays, so a finely cut cylinder was one column repeated. Bays are now laid along the whole curve.
+- The sharpening pass rang around lamps and drew small crosses; it is capped now.
+- The first ground textures repeated visibly on the beaches, and paving joints came back giant-sized in the large copy.
+
+**Not done, or still weak:** streets and plots are bare up close by day; Ain Dubai and the Museum of the Future kept their old models; phones are untested; `LAUNCH.md` still describes 0.1 ("No 3D software").
+
+## Trial — Downtown as real geometry (Opus 5.6, 2026-12-22, not released)
+
+**Why:** 0.2 still read as 0.1. The box shapes and the empty ground were the problem, not the shading. This trial replaces one area, about 990 x 800 m around Burj Khalifa, and leaves the rest of the city alone.
+
+**How it is made** (`blender/downtown/`, Python with NumPy, Pillow, shapely and mapbox_earcut, and Blender 5.3):
+1. `plan.py` turns an Overpass extract into clean, non-overlapping ground areas, lanes, kerbs, planting and footprints.
+2. `model.py` builds the model from it (`downtown.py` holds the buildings, `shapes.py` the parts). Tower outlines come from the map; storeys, balconies, crowns and roofs are set by hand after photographs, which are reference only and not in the repository.
+3. `scene.py` lights it in Blender and bakes soft shadows and bounced light, once for t = 0.3 and once for night.
+4. `pack.py` writes `public/downtown/`. `src/world/downtown.js` draws it on High; on Low the generic city stays.
+
+```
+python blender/downtown/plan.py <overpass.json> <dir>/plan.json
+python blender/downtown/model.py <dir>/plan.json <dir>
+blender -b --factory-startup -P blender/downtown/scene.py -- <dir>/plan.json <dir> day 20 3072
+blender -b --factory-startup -P blender/downtown/scene.py -- <dir>/plan.json <dir> night 20 2048
+python blender/downtown/pack.py <dir> public/downtown
+```
+
+**Limits to know about:** the shadows are baked, so between noon and sunset they keep their t = 0.3 direction. Cars and people do not move. Raised roads that crossed the area are left out.
+
+**Speed** (real animation loop, 1920x1080, High, resolution governor off, Iris Xe, high view over the lake):
+
+| | v0.1 | v0.2 | Downtown trial |
+|---|---|---|---|
+| laptop at full speed | 46 (night) | 30 to 32 (day) | 31 to 32 (day and night) |
+| laptop slowed down, an hour later | 24 | 25 | 24 |
+
+30 fps is reached without margin. The full-speed figures were taken before the leafier trees and detailed cars went in; those add about 0.8 ms at street level. Runs in the slow state went as low as 8 fps for a few seconds after loading.
+
+**Download:** 10.8 MB extra (`downtown.bin` 9.2, two light maps 1.6), fetched only on High.

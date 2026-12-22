@@ -24,6 +24,7 @@ export function createWater(env) {
     fragmentShader: /* glsl */ `
       ${COMMON}
       varying vec3 vWorldPos;
+      uniform sampler2D uHeightMap; // tallest thing in each 47 m cell
 
       // Value noise with its gradient: x = value, yz = d/dx, d/dy.
       vec3 noised(vec2 p) {
@@ -70,12 +71,38 @@ export function createWater(env) {
 
         // Shallows: turquoise over sand near any shore, with a broken line of surf where the land starts.
         float shallow = smoothstep(0.02, 0.42, info.g);
-        vec3 body = mix(uWaterDeep, uWaterDeep * 0.5 + vec3(0.05, 0.36, 0.34), shallow * 0.85) * light;
+        vec3 body = mix(uWaterDeep, uWaterDeep * 0.6 + vec3(0.05, 0.215, 0.205) * (1.0 - 0.85 * uNight), shallow * 0.8) * light;
         float surf = smoothstep(0.37, 0.45, info.g) * (1.0 - smoothstep(0.45, 0.52, info.g));
         surf *= smoothstep(0.35, 0.75, vnoise(p * 0.12 + uTime * 0.15));
         body = mix(body, vec3(0.75) * light, surf * 0.55);
 
-        vec3 col = mix(body, skyColor(R), fres * (1.0 - surf * 0.5));
+        // The skyline in the water. The reflected ray is walked over the city's height map; where it runs into a
+        // building it shows that building, not the sky: a dark shape by day, a column of window light at night.
+        // Waves tilt the ray mostly toward and away from the viewer, which is what draws reflections out into columns.
+        vec3 seen = skyColor(R);
+        vec2 dir = normalize(R.xz + 1e-5);
+        float climb = max(R.y, 0.004) / max(length(R.xz), 1e-3);
+        float hit = 0.0, reach = 18.0 + 14.0 * vnoise(p * 0.35 + uTime * 0.6), hitY = 0.0;
+        vec2 at = p;
+        for (int i = 0; i < 14; i++) {
+          vec2 q = p + dir * reach;
+          float h = texture2D(uHeightMap, cityUv(vec3(q.x, 0.0, q.y))).r;
+          float ry = reach * climb;
+          if (ry > 420.0) break;
+          if (h > ry + 3.0 && hit < 0.5) { hit = 1.0; hitY = ry; at = q; }
+          reach *= 1.36;
+          if (hit > 0.5) break;
+        }
+        if (hit > 0.5) {
+          float tone = vnoise(at / 70.0 + 3.0);
+          vec3 facade = mix(vec3(0.24, 0.25, 0.26), vec3(0.42, 0.38, 0.32), tone) * (hemi(vec3(0.0, 0.2, 1.0)) * 1.3 + uLightColor * 0.22);
+          float floorLit = smoothstep(0.35, 0.65, vnoise(vec2(hitY / 7.0, (at.x + at.y) / 25.0)));
+          vec3 windows = mix(vec3(1.0, 0.62, 0.32), vec3(1.0, 0.90, 0.76), vnoise(at / 50.0 + 9.0)) * (0.14 + 0.9 * floorLit * tone);
+          windows += lampLight(vec3(at.x, 0.0, at.y), 20.0) * exp(-hitY / 16.0) * 0.8;
+          facade += windows * uNight;
+          seen = mix(facade, seen, 1.0 - exp(-uFogDensity * reach * 1.5));
+        }
+        vec3 col = mix(body, seen, fres * (1.0 - surf * 0.5));
 
         float sp = max(dot(R, uLightDir), 0.0);
         float sharp = mix(600.0, 40.0, clamp(lost * 60.0, 0.0, 1.0));
@@ -83,7 +110,7 @@ export function createWater(env) {
         // The city's lights smear across the water close to shore.
         // Broken into streaks by the waves, the way lights lie on water.
         float streak = pow(clamp(0.5 + slope.x * 9.0, 0.0, 1.0), 6.0);
-        col += vec3(1.0, 0.62, 0.3) * uNight * (0.012 * shallow + info.a * (0.03 + 0.4 * streak));
+        col += (lampLight(vWorldPos, 25.0) * 0.5 + lampLight(vWorldPos, 160.0)) * (0.05 + 1.1 * streak) * fres;
 
         col = applyFog(col, vWorldPos);
         col *= 1.0 + (hash21(gl_FragCoord.xy) - 0.5) * 0.03;

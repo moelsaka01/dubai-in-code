@@ -101,7 +101,6 @@ export function createProps(env) {
       vec3 green = mix(vec3(0.07, 0.15, 0.04), vec3(0.17, 0.27, 0.08), tone);
       green *= 0.75 + 0.5 * smoothstep(0.0, 9.0, vLocal.y);       // lighter where it catches the sky
       albedo = mix(vec3(0.22, 0.18, 0.13), green, leaf);
-      emissive = albedo * vec3(1.0, 0.7, 0.4) * 0.05 * uNight;
     `,
   });
   const boatMaterial = landmarkMaterial(env, {
@@ -125,7 +124,9 @@ export function createProps(env) {
 
   function add(kind, items) {
     const cells = kinds[kind].cells;
+    const h = env.uniforms.uHole.value;
     for (let i = 0; i + 3 < items.length; i += 4) {
+      if (items[i] > h.x && items[i] < h.z && items[i + 1] > h.y && items[i + 1] < h.w) continue; // Downtown brings its own
       const key = `${Math.floor((items[i] + HALF) / CELL)}_${Math.floor((items[i + 1] + HALF) / CELL)}`;
       let list = cells.get(key);
       if (!list) cells.set(key, (list = []));

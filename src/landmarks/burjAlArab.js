@@ -94,7 +94,7 @@ export function create(env) {
         albedo = vec3(0.90, 0.90, 0.88) * (1.0 - 0.25 * min(seam, 1.0));
         gloss = 0.08;
         vec3 hue = 0.5 + 0.5 * cos(6.2832 * (uTime * 0.03 + y / 600.0 + vec3(0.0, 0.33, 0.67)));
-        emissive = hue * (0.55 + 0.3 * sin(y / 23.0 + uTime * 0.4)) * uNight;
+        emissive = mix(vec3(0.9, 0.95, 1.0), hue, 0.45) * (0.34 + 0.10 * sin(y / 43.0 + uTime * 0.2)) * (1.0 - 0.35 * min(seam, 1.0)) * uNight;
       } else {
         // Wing sides: blue glass between white floor bands.
         vec2 g = vec2(vUv.x / 4.0, y / 7.0);

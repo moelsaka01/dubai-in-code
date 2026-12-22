@@ -8,7 +8,7 @@
 // Muted on purpose: real facades are greyer than memory suggests, and glass takes its colour from the sky.
 const WALLS = [
   [[214, 205, 188], [205, 198, 184], [222, 216, 204], [196, 190, 180], [186, 180, 168], [216, 206, 190], [176, 172, 166]], // 0 generic
-  [[122, 140, 150], [106, 128, 142], [138, 150, 152], [100, 112, 128], [140, 150, 140], [124, 128, 134], [150, 142, 126], [90, 104, 112]], // 1 glass tower
+  [[168, 178, 186], [116, 142, 160], [186, 188, 186], [92, 108, 124], [128, 152, 146], [148, 150, 152], [168, 142, 112], [74, 82, 90], [108, 132, 128], [142, 122, 102]], // 1 glass tower: silver, blue, grey, green, bronze, smoke
   [[218, 208, 190], [224, 218, 206], [206, 194, 174], [212, 202, 190], [228, 222, 212], [196, 186, 172]], // 2 residential
   [[234, 228, 214], [228, 218, 202], [238, 234, 226], [222, 210, 190]], // 3 villa
   [[188, 190, 192], [202, 202, 198], [176, 182, 188], [208, 206, 198]], // 4 industrial
@@ -22,6 +22,33 @@ const ROOF_METAL = [[196, 198, 200], [152, 160, 168], [208, 208, 204]];
 const ROOF_TOWER = [[96, 98, 100], [116, 116, 116], [84, 86, 90]];
 const PLANT = [[178, 180, 182], [206, 206, 202], [128, 132, 136], [222, 222, 218]];
 const KIND_PLANT = 4; // rooftop boxes are drawn like sheds: no windows
+
+/**
+ * Window bays along a ring: the running bay count at each vertex. Walls that meet at a real corner get whole bays,
+ * so windows never straddle it. The facets of a curved wall share their bays by length, so a round tower has a
+ * window every few metres all the way round however finely it is cut.
+ */
+function layBays(r, bay) {
+  const n = r.length / 2;
+  const at = new Float64Array(n + 1);
+  const dir = (j) => Math.atan2(r[2 * ((j + 1) % n) + 1] - r[2 * j + 1], r[2 * ((j + 1) % n)] - r[2 * j]);
+  let start = 0, run = 0;
+  for (let j = 0; j < n; j++) {
+    const k = (j + 1) % n;
+    run += Math.hypot(r[2 * k] - r[2 * j], r[2 * k + 1] - r[2 * j + 1]);
+    at[j + 1] = run;
+    const turn = Math.abs(((dir(k) - dir(j) + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
+    if (turn > 0.42 || j === n - 1) {
+      const bays = run < 1.2 ? 0 : Math.max(1, Math.round(run / bay));
+      const from = at[start];
+      for (let i = start + 1; i <= j + 1; i++) at[i] = from + (run > 0 ? (at[i] / run) * bays : 0);
+      at[j + 1] = from + bays;
+      start = j + 1;
+      run = 0;
+    }
+  }
+  return at;
+}
 
 function colors(kind, seed) {
   const pal = WALLS[kind] || WALLS[0];
@@ -315,15 +342,14 @@ export function buildBuildings(list, nTall, e0, n0, h) {
     let cum = seed % 7;
     for (const r of rings) {
       const n = r.length / 2;
+      const along = layBays(r, h.bay);
       for (let j = 0; j < n; j++) {
         const k = (j + 1) % n;
         const ax = r[2 * j], an = r[2 * j + 1], bx = r[2 * k], bn = r[2 * k + 1];
         const de = bx - ax, dn = bn - an;
         const len = Math.hypot(de, dn) || 1;
         const nx = Math.round((dn / len) * 127), nz = Math.round((de / len) * 127);
-        const bays = len < 2 ? 0 : Math.max(1, Math.round(len / h.bay)); // whole bays per wall, so windows never straddle a corner
-        const u0 = cum, u1 = cum + bays;
-        cum = u1;
+        const u0 = cum + along[j], u1 = cum + along[j + 1];
         const a = put(ax, y0, -an, nx, 0, nz, kind, u0, y1, wall, seed);
         put(bx, y0, -bn, nx, 0, nz, kind, u1, y1, wall, seed);
         put(bx, y1, -bn, nx, 0, nz, kind, u1, y1, wall, seed);
@@ -331,6 +357,7 @@ export function buildBuildings(list, nTall, e0, n0, h) {
         idx[ii++] = a; idx[ii++] = a + 1; idx[ii++] = a + 2;
         idx[ii++] = a; idx[ii++] = a + 2; idx[ii++] = a + 3;
       }
+      cum += Math.round(along[n]);
     }
 
     if (prism.rise) {

@@ -5,7 +5,7 @@
 //      every wall, the gaps between buildings and the creases of the landmarks, which is most of what makes
 //      a model look built instead of drawn;
 //   3. when the hour calls for it, a bright-pass is blurred down and up five levels (dual filtering) for bloom;
-//   4. one full-screen pass does FXAA, applies the contact shading, adds the bloom, tone-maps (ACES), grades
+//   4. one full-screen pass does FXAA, applies the contact shading, adds the bloom, tone-maps (AgX), grades
 //      (contrast, cool shadows and warm highlights, vignette, grain) and writes sRGB.
 // Only Low on a device too slow for this renders straight to the canvas; every material tone-maps itself there
 // (OUTPUT chunk).
@@ -24,7 +24,8 @@ const VERTEX = /* glsl */ `
 `;
 
 export function createPost(renderer, scene, camera) {
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  // AgX, not ACES: bright lamps and windows roll off toward white the way film does, instead of clipping to flat orange.
+  renderer.toneMapping = THREE.AgXToneMapping;
 
   let sceneRT = null, aoRT = null, aoBlurRT = null, mips = [];
   let size = { width: 1, height: 1, dpr: 1 };
@@ -155,7 +156,8 @@ export function createPost(renderer, scene, camera) {
         vec3 around;
         vec3 c = fxaa(vUv, around);
         // Unsharp mask from the same four taps: FXAA and upscaling soften the frame, this puts the edges back.
-        c = max(c + (c - around) * 0.55, 0.0);
+        // Capped: a lamp against a dark street would otherwise ring, and the next line would multiply the ringing.
+        c = clamp(c + clamp((c - around) * 0.5, -0.035, 0.035), 0.0, 0.985);
         c = c / max(1.0 - max(c.r, max(c.g, c.b)), 0.02); // back to scene-linear
         c *= mix(1.0, texture2D(tAO, vUv).r, uAO);
         c += texture2D(tBloom, vUv).rgb * uStrength;
@@ -166,8 +168,9 @@ export function createPost(renderer, scene, camera) {
         // warm, the corners a little darker. These are the habits of a camera, and their absence reads as CG.
         vec3 g = gl_FragColor.rgb;
         float l = dot(g, vec3(0.2126, 0.7152, 0.0722));
-        g = mix(vec3(l), g, 1.06);
-        g = mix(g, g * g * (3.0 - 2.0 * g), 0.22);
+        g = mix(vec3(l), g, 1.12); // AgX desaturates; this puts the colour back
+        g = pow(max(g, 0.0), vec3(1.10));
+        g = mix(g, g * g * (3.0 - 2.0 * g), 0.62);
         g *= mix(vec3(0.96, 0.99, 1.05), vec3(1.04, 1.0, 0.95), smoothstep(0.0, 0.65, l));
         g *= mix(0.80, 1.0, 1.0 - smoothstep(0.38, 1.05, length((vUv - 0.5) * vec2(1.0, 0.82))));
         gl_FragColor.rgb = max(g, 0.0);

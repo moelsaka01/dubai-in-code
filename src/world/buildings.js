@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { buildingVertex, buildingFragment } from '../shaders/building.glsl.js';
 import { createLightPoints } from './lightPoints.js';
 
+/** Aviation red, as the colour bytes createLightPoints() takes. */
+export const BEACON = [255, 14, 6, 255];
+
 export function createBuildings(env) {
   const group = new THREE.Group();
   const material = new THREE.ShaderMaterial({
@@ -12,7 +15,7 @@ export function createBuildings(env) {
     fragmentShader: buildingFragment,
   });
   // Red aviation beacons on everything >= 150 m (positions come from the worker, landmarks add their own).
-  const beacons = createLightPoints(env, { capacity: 2048, color: [3.0, 0.12, 0.06], size: 9, blink: 1 });
+  const beacons = createLightPoints(env, { capacity: 2048, size: 1.0, power: 30, blink: 1, maxPx: 7 });
   group.add(beacons.object);
 
   const tiles = [];
@@ -23,7 +26,7 @@ export function createBuildings(env) {
     beacons,
     get tileCount() { return tiles.length; },
     addTile(origin, d) {
-      beacons.add(d.beacons);
+      beacons.add(d.beacons, BEACON);
       if (!d.index.length) return;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(d.position, 3));

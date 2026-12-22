@@ -11,7 +11,11 @@ const LAND_Y = 1.5; // top of the land slab
 const COVER_Y = 1.55; // parks and beaches
 const ROAD_Y = 1.6;
 const BAY = 3.1; // target window bay width in metres
-const LIGHT_SPACING = 40;
+// Street lamps by road class (0 motorway .. 5 residential, 6 slip road): spacing, pole height, power 0..1.
+// Wide roads have a row on each side, the others alternate sides.
+const LAMPS = [[42, 13, 1], [40, 12, 0.95], [38, 11, 0.85], [36, 10, 0.6], [36, 9, 0.5], [42, 7, 0.34], [38, 11, 0.7]];
+// Lamp colours (linear, 0..255): the city is part-way from sodium to LED, and it changes district by district.
+const SODIUM = [255, 122, 36], WARM_LED = [255, 176, 98], COOL_LED = [255, 226, 186];
 const PIER_SPACING = 36, PIER_HALF = 0.9;
 // Where bridge ways meet, city-wide: key -> [distance to ground, reach, deck height]. Sent once by the loader
 // before the first tile (public/data/bridges.json). Without it every bridge is treated as standing alone.
@@ -197,7 +201,11 @@ function buildRoads(list, e0, n0) {
   const info = new Uint8Array(nVert * 4);
   const idx = new Uint32Array(nIdx);
   const bounds = new Bounds();
-  const lights = [];
+  const lights = [], lamps = []; // xyz and rgba per street lamp
+  const lampTone = (e, n) => { // smooth over about a kilometre
+    const s = Math.sin(e * 0.0011 + 1.3) + Math.sin(n * 0.0013 - 0.7) + Math.sin((e + n) * 0.0007 + 2.1);
+    return s < -0.55 ? SODIUM : s < 0.75 ? WARM_LED : COOL_LED;
+  };
   const cast = []; // triangles of everything that stands off the ground (decks, piers), for the shadow pass
   let v = 0, ii = 0;
 
@@ -206,11 +214,12 @@ function buildRoads(list, e0, n0) {
     const hw = halfWidth(r);
     const hwByte = Math.min(255, Math.round(hw * 8));
     const base = ROAD_Y + (r.cls === 7 ? 0.3 : (5 - Math.min(r.cls, 5)) * 0.02) + Math.max(0, r.layer) * 0.12;
-    const lit = r.cls <= 2;
+    const lamp = LAMPS[r.cls];
+    const rows = lamp && r.cls <= 2 && hw > 6.5;
     const up = raised(r);
     const lift = up ? bridgeLift(r, e0, n0) : null;
 
-    let along = 0, nextLight = LIGHT_SPACING / 2;
+    let along = 0, nextLight = lamp ? lamp[0] / 2 : Infinity, lampSide = 1;
     const first = v;
     const edge = []; // per vertex pair: left and right positions, for the skirts
     for (let j = 0; j < n; j++) {
@@ -241,12 +250,17 @@ function buildRoads(list, e0, n0) {
       }
       if (j < n - 1) {
         const segLen = Math.hypot(pts[2 * j + 2] - x, pts[2 * j + 3] - q);
-        if (lit) {
-          while (nextLight <= along + segLen) {
-            const f = (nextLight - along) / (segLen || 1);
-            lights.push(e0 + x + (pts[2 * j + 2] - x) * f, 11 + (up ? lift(nextLight) : 0), -(n0 + q + (pts[2 * j + 3] - q) * f));
-            nextLight += LIGHT_SPACING;
+        while (nextLight <= along + segLen) {
+          const f = (nextLight - along) / (segLen || 1);
+          const le = e0 + x + (pts[2 * j + 2] - x) * f, lq = n0 + q + (pts[2 * j + 3] - q) * f;
+          const tone = lampTone(le, lq);
+          for (const s of rows ? [1, -1] : [lampSide]) {
+            const off = (hw + 0.4) * s;
+            lights.push(le - bn * off, lamp[1] + (up ? lift(nextLight) : 0), -(lq + bx * off));
+            lamps.push(tone[0], tone[1], tone[2], Math.round(255 * lamp[2]));
           }
+          lampSide = -lampSide;
+          nextLight += lamp[0];
         }
         along += segLen;
         const l0 = first + 2 * j, r0 = l0 + 1, l1 = l0 + 2, r1 = l0 + 3;
@@ -298,7 +312,7 @@ function buildRoads(list, e0, n0) {
       for (const c of [a, a + 1, a + 2, a, a + 2, a + 3]) cast.push(pos[c * 3], pos[c * 3 + 1], pos[c * 3 + 2]);
     }
   }
-  return { cast: new Float32Array(cast), position: pos, uv, side, info, index: idx, majorIndexCount: nMajor, ...bounds.sphere(), lights: new Float32Array(lights) };
+  return { cast: new Float32Array(cast), position: pos, uv, side, info, index: idx, majorIndexCount: nMajor, ...bounds.sphere(), lights: new Float32Array(lights), lamps: new Uint8Array(lamps) };
 }
 
 // ---------- street life ----------

@@ -1,6 +1,7 @@
 // Time of day. One parameter t in [0, 1] (noon -> night) is interpolated between keyframes
 // into a single set of uniforms that every material shares by reference.
 import * as THREE from 'three';
+import { emptyArrayTexture } from '../world/facades.js';
 
 const DEG = Math.PI / 180;
 /** sRGB hex -> linear colour, scaled. */
@@ -10,21 +11,21 @@ const L = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSp
 
 // el/az: sun elevation and compass azimuth in degrees. fog: haze density per metre at sea level.
 const KEYS = [
-  { t: 0.0, el: 70, az: 205, zenith: S(0x2e6bbf), horizon: S(0xbcd3e4), glow: S(0xfff0d0, 0.1), sun: L(0.8, 0.77, 0.7),
-    ambSky: L(0.16, 0.21, 0.3), ambGround: L(0.17, 0.15, 0.1), water: S(0x0c6a80), fog: 5.0e-5, exposure: 0.78, night: 0, lit: 0, bloom: 0, stars: 0 },
-  { t: 0.3, el: 33, az: 255, zenith: S(0x2f68b8), horizon: S(0xc4d4de), glow: S(0xffe2b0, 0.25), sun: L(0.82, 0.76, 0.64),
-    ambSky: L(0.15, 0.19, 0.28), ambGround: L(0.16, 0.13, 0.09), water: S(0x0d6078), fog: 6.0e-5, exposure: 0.82, night: 0, lit: 0.02, bloom: 0, stars: 0 },
+  { t: 0.0, el: 70, az: 205, zenith: S(0x1f57ae), horizon: S(0xb4cbdc), glow: S(0xfff0d0, 0.1), sun: L(1.45, 1.38, 1.24),
+    ambSky: L(0.17, 0.22, 0.31), ambGround: L(0.20, 0.17, 0.12), water: S(0x0b4f68), fog: 3.6e-5, exposure: 1.08, night: 0, lit: 0, bloom: 0, stars: 0 },
+  { t: 0.3, el: 33, az: 255, zenith: S(0x2156a8), horizon: S(0xbccbd4), glow: S(0xffe2b0, 0.25), sun: L(1.55, 1.40, 1.13),
+    ambSky: L(0.15, 0.19, 0.28), ambGround: L(0.18, 0.145, 0.10), water: S(0x0b4860), fog: 4.4e-5, exposure: 1.1, night: 0, lit: 0.02, bloom: 0, stars: 0 },
   // Golden hour and sunset: a strong warm sun against a cool, dim sky fill. The contrast between the two is what
   // gives the evening its definition; with a warm fill everything turns one shade of orange.
-  { t: 0.5, el: 8, az: 285, zenith: S(0x3d6aa6), horizon: S(0xf2b274), glow: S(0xff9a40, 0.9), sun: L(1.3, 0.76, 0.36),
-    ambSky: L(0.08, 0.11, 0.19), ambGround: L(0.085, 0.07, 0.055), water: S(0x1d5068), fog: 5.5e-5, exposure: 0.92, night: 0.05, lit: 0.04, bloom: 0.14, stars: 0 },
-  { t: 0.64, el: 2.5, az: 291, zenith: S(0x2a447e), horizon: S(0xee8a50), glow: S(0xff6a30, 1.0), sun: L(1.05, 0.46, 0.19),
-    ambSky: L(0.055, 0.075, 0.145), ambGround: L(0.06, 0.045, 0.04), water: S(0x1a3a58), fog: 6.0e-5, exposure: 1.05, night: 0.35, lit: 0.22, bloom: 0.2, stars: 0 },
-  { t: 0.75, el: -6, az: 296, zenith: S(0x0e1c44), horizon: S(0x5a4f78), glow: S(0xff5a30, 0.45), sun: L(0.3, 0.12, 0.05),
-    ambSky: L(0.04, 0.055, 0.11), ambGround: L(0.04, 0.032, 0.03), water: S(0x0a1a38), fog: 7.0e-5, exposure: 1.1, night: 0.8, lit: 0.45, bloom: 0.32, stars: 0.25 },
+  { t: 0.5, el: 8, az: 285, zenith: S(0x3f6a9c), horizon: S(0xf0b478), glow: S(0xff9c44, 1.0), sun: L(1.9, 1.08, 0.50),
+    ambSky: L(0.08, 0.11, 0.19), ambGround: L(0.085, 0.07, 0.055), water: S(0x1d5068), fog: 4.8e-5, exposure: 1.15, night: 0.06, lit: 0.06, bloom: 0.10, stars: 0 },
+  { t: 0.64, el: 2.5, az: 291, zenith: S(0x2b4a72), horizon: S(0xe09a66), glow: S(0xff7e3c, 1.0), sun: L(1.15, 0.60, 0.28),
+    ambSky: L(0.060, 0.080, 0.125), ambGround: L(0.055, 0.046, 0.042), water: S(0x16384e), fog: 5.6e-5, exposure: 1.3, night: 0.45, lit: 0.34, bloom: 0.2, stars: 0 },
+  { t: 0.75, el: -6, az: 296, zenith: S(0x10203e), horizon: S(0x5c5a6c), glow: S(0xff7840, 0.4), sun: L(0.3, 0.12, 0.05),
+    ambSky: L(0.04, 0.055, 0.11), ambGround: L(0.04, 0.032, 0.03), water: S(0x0a1a38), fog: 6.8e-5, exposure: 1.4, night: 0.85, lit: 0.50, bloom: 0.32, stars: 0.25 },
   // Night: the haze over the city is lit from below, so the horizon is a dull amber and distance fades into it.
-  { t: 1.0, el: -30, az: 310, zenith: S(0x060a16), horizon: S(0x40301f), glow: S(0x000000), sun: L(0, 0, 0),
-    ambSky: L(0.028, 0.036, 0.058), ambGround: L(0.06, 0.042, 0.026), water: S(0x03080f), fog: 8.0e-5, exposure: 1.15, night: 1, lit: 0.55, bloom: 0.42, stars: 1 },
+  { t: 1.0, el: -30, az: 310, zenith: S(0x090d18), horizon: S(0x413936), glow: S(0x000000), sun: L(0, 0, 0),
+    ambSky: L(0.026, 0.030, 0.042), ambGround: L(0.020, 0.017, 0.015), water: S(0x03080f), fog: 7.5e-5, exposure: 1.8, night: 1, lit: 0.55, bloom: 0.34, stars: 1 },
 ];
 const SCALARS = ['el', 'az', 'fog', 'exposure', 'night', 'lit', 'bloom', 'stars'];
 const COLORS = ['zenith', 'horizon', 'glow', 'sun', 'ambSky', 'ambGround', 'water'];
@@ -69,12 +70,20 @@ export function createEnv() {
     uStars: { value: 0 },
     uShadowMap: { value: flatTexture(-1000) },
     uCityMap: { value: flatTexture(0) },
+    uHeightMap: { value: flatTexture(0) },
     uShadowOn: { value: 0 },
     uSunMap: { value: null }, // set by src/world/sunShadow.js before the first frame
     uSunMatrix: { value: new THREE.Matrix4() },
     uSunTexel: { value: 1 },
     uSunOn: { value: 0 },
+    uLightField: { value: flatTexture(0) },
+    uFacadeColor: { value: emptyArrayTexture([128, 126, 122, 255]) }, // set by src/world/facades.js
+    uFacadeData: { value: emptyArrayTexture([90, 230, 108, 255]) },
+    uFacadeNight: { value: emptyArrayTexture() },
+    uGround: { value: emptyArrayTexture([128, 128, 128, 255]) },
+    uTopMap: { value: flatTexture(0) },
     uCloudMap: { value: flatTexture(0) },
+    uHole: { value: new THREE.Vector4(1e9, 1e9, -1e9, -1e9) }, // x0, z0, x1, z1: ground cut away for src/world/downtown.js
     uPixelScale: { value: 1000 }, // pixels per metre at 1 m distance; set by the app on resize
   };
   const cur = {};

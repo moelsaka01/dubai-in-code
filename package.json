@@ -1,9 +1,9 @@
 {
   "name": "dubai-in-code",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "A browser 3D model of Dubai generated from OpenStreetMap data and code.",
+  "description": "A browser 3D model of Dubai built from OpenStreetMap data, Blender-made facades and code.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

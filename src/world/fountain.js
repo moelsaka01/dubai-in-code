@@ -11,16 +11,17 @@ const JETS = 46, DROPS = 26; // enough droplets that a jet is a column, not a st
 const TOP = 78; // metres; the tallest real jets reach about 150
 const FAR = 5000; // not drawn beyond this distance from the camera
 
-export function createFountain(env) {
-  const n = JETS * DROPS;
+/** @param {number[][]} nozzles (east, north) of each jet; without them, one arc across the lake */
+export function createFountain(env, nozzles = null, level = 0.6) {
+  const jets = nozzles ? nozzles.length : JETS, drops = nozzles ? 64 : DROPS, n = jets * drops;
   const base = new Float32Array(n * 3), info = new Float32Array(n * 3);
-  for (let j = 0; j < JETS; j++) {
-    const f = j / (JETS - 1);
-    const east = WEST + (EAST - WEST) * f, north = NORTH + BOW * Math.sin(Math.PI * f);
-    for (let k = 0; k < DROPS; k++) {
-      const i = j * DROPS + k;
-      base[i * 3] = east; base[i * 3 + 1] = 0.6; base[i * 3 + 2] = -north;
-      info[i * 3] = f; info[i * 3 + 1] = (k + 0.5) / DROPS; info[i * 3 + 2] = ((j * 37 + k * 11) % 17) / 17;
+  for (let j = 0; j < jets; j++) {
+    const f = nozzles ? (nozzles[j][0] - WEST) / (EAST - WEST) : j / (jets - 1);
+    const [east, north] = nozzles ? nozzles[j] : [WEST + (EAST - WEST) * f, NORTH + BOW * Math.sin(Math.PI * f)];
+    for (let k = 0; k < drops; k++) {
+      const i = j * drops + k;
+      base[i * 3] = east; base[i * 3 + 1] = level; base[i * 3 + 2] = -north;
+      info[i * 3] = f; info[i * 3 + 1] = (k + 0.5) / drops; info[i * 3 + 2] = ((j * 37 + k * 11) % 17) / 17;
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -30,7 +31,7 @@ export function createFountain(env) {
   geometry.boundingSphere = new THREE.Sphere(centre.clone(), (EAST - WEST) / 2 + TOP);
 
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...env.uniforms },
+    uniforms: { ...env.uniforms, uFine: { value: nozzles ? 1 : 0 }, uJet: { value: nozzles ? new THREE.Vector3(0.4, 0.8, 46) : new THREE.Vector3(5, 2.6, TOP) } },
     blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,
@@ -38,6 +39,7 @@ export function createFountain(env) {
       attribute vec3 aInfo;
       uniform float uTime;
       uniform float uPixelScale;
+      uniform vec3 uJet; // droplet size at the foot and the top (m), and how high this fountain throws
       varying float vGlow;
       varying vec3 vWorldPos;
       void main() {
@@ -46,7 +48,9 @@ export function createFountain(env) {
         float w1 = 0.5 + 0.5 * sin(uTime * 1.1 - along * 9.0);
         float w2 = 0.5 + 0.5 * sin(uTime * 0.7 + along * 5.0 + 1.7);
         float swell = 0.55 + 0.45 * sin(uTime * 0.19);
-        float h = ${TOP.toFixed(1)} * (0.12 + 0.88 * w1 * w1 * mix(0.5, 1.0, w2)) * swell;
+        float h = uJet.z * (0.12 + 0.88 * w1 * w1 * mix(0.5, 1.0, w2)) * swell;
+        // In the ringed fountain no two nozzles throw alike.
+        if (uJet.z < 60.0) h *= 0.35 + 0.65 * fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
         vec3 p = position;
         p.y += h * up;
         // Water thrown up slows and spreads: the column widens and leans a little toward the top.
@@ -56,7 +60,7 @@ export function createFountain(env) {
         vWorldPos = p;
         vec4 mv = viewMatrix * vec4(p, 1.0);
         float d = max(-mv.z, 1.0);
-        float px = mix(5.0, 2.6, up) * uPixelScale / d;
+        float px = mix(uJet.x, uJet.y, up) * uPixelScale / d;
         gl_PointSize = clamp(px, 1.5, 40.0);
         vGlow = mix(1.0, 0.45, up) * min(1.0, px / 1.5) * smoothstep(0.0, 4.0, h);
         gl_Position = projectionMatrix * mv;
@@ -66,11 +70,12 @@ export function createFountain(env) {
       ${COMMON}
       varying float vGlow;
       varying vec3 vWorldPos;
+      uniform float uFine;
       void main() {
         float r = length(gl_PointCoord - 0.5) * 2.0;
         float soft = max(1.0 - r, 0.0);
         // After dark the jets are lit from below, warm white. By day they are spray in sunlight.
-        vec3 lit = mix((uLightColor + uAmbSky * 2.0) * 0.14, vec3(1.0, 0.86, 0.62) * 0.5, uNight);
+        vec3 lit = mix((uLightColor + uAmbSky * 2.0) * 0.14, vec3(1.0, 0.86, 0.62) * (uFine > 0.5 ? 0.16 : 0.5), uNight);
         gl_FragColor = vec4(lit * (soft * soft * vGlow * fogTransmittance(vWorldPos)), 1.0);
         ${OUTPUT}
       }

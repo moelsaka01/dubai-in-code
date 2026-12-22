@@ -230,11 +230,13 @@ export function strut(from, to, r0, r1, sides = 8) {
  * Landmark surface material. `body` is GLSL that may set: albedo, emissive, gloss (0..1 mirror reflection),
  * metal (0..1: reflects at every angle, not only at grazing ones), skyward (0..1: the mirror shows the sky this
  * wall faces instead of the ground below the viewer; for tall glass seen from the air, as on the city's towers).
+ * `extra` adds one float per vertex (attribute aExtra), read in the body as vExtra.
  * It can read n (world normal), V (to camera), vLocal (object-space position), vUv, vWorldPos.
  */
-export function landmarkMaterial(env, { body, decl = '', uniforms = {}, side = THREE.FrontSide }) {
+export function landmarkMaterial(env, { body, decl = '', uniforms = {}, side = THREE.FrontSide, extra = false }) {
   return new THREE.ShaderMaterial({
     uniforms: { ...env.uniforms, ...uniforms },
+    defines: extra ? { EXTRA: '' } : {},
     side,
     vertexShader: /* glsl */ `
       varying vec3 vWorldPos;
@@ -242,7 +244,14 @@ export function landmarkMaterial(env, { body, decl = '', uniforms = {}, side = T
       varying vec3 vLocal;
       varying vec3 vOrigin; // world position of this object's (or instance's) origin
       varying vec2 vUv;
+      #ifdef EXTRA
+        attribute float aExtra;
+        varying float vExtra;
+      #endif
       void main() {
+        #ifdef EXTRA
+          vExtra = aExtra;
+        #endif
         mat4 m = modelMatrix;
         #ifdef USE_INSTANCING
           m = modelMatrix * instanceMatrix;
@@ -263,7 +272,23 @@ export function landmarkMaterial(env, { body, decl = '', uniforms = {}, side = T
       varying vec3 vLocal;
       varying vec3 vOrigin;
       varying vec2 vUv;
+      #ifdef EXTRA
+        varying float vExtra;
+      #endif
       ${decl}
+      uniform mediump sampler2DArray uFacadeColor;
+      uniform mediump sampler2DArray uFacadeNight;
+
+      // Rooms behind a landmark's windows: one of the Blender facade modules (see building.glsl.js). g counts bays
+      // and floors, chance is the share of flats with a light on.
+      vec3 roomsLit(vec2 g, float layer, float chance, float seed) {
+        vec3 rooms = texture(uFacadeNight, vec3(g * 0.25, layer)).rgb;
+        vec2 cell = floor(g), fw = fwidth(g);
+        float run = floor((cell.x + floor(hash11(cell.y * 3.7 + seed) * 3.0)) / 3.0);
+        float hr = hash21(vec2(run, cell.y) + seed), tone = fract(hr * 17.3);
+        float on = mix(chance * 0.6, step(hr, chance) * (0.25 + 1.5 * tone * tone * tone) * (0.5 + hash21(cell + seed)), 1.0 - smoothstep(0.5, 1.5, max(fw.x, fw.y)));
+        return rooms * rooms * 6.0 * mix(vec3(1.0, 0.68, 0.40), vec3(1.0, 0.90, 0.74), tone) * on;
+      }
 
       void main() {
         vec3 n = normalize(vNormal);
@@ -282,6 +307,7 @@ export function landmarkMaterial(env, { body, decl = '', uniforms = {}, side = T
         float lit = sunLight(vWorldPos, n);
         float ao = cityAO(vWorldPos, cityInfo(outside));
         vec3 col = shade(albedo, n, lit, ao);
+        col += albedo * lampLight(vWorldPos + n * 6.0, max(vWorldPos.y - 1.5, 0.5)) * 0.7;
         vec3 R = reflect(-V, n);
         float fres = pow(1.0 - max(dot(n, V), 0.0), 5.0);
         vec3 mirror = envColor(normalize(mix(R, vec3(R.x, abs(R.y) * 0.5 + 0.08, R.z), skyward))) * mix(0.7, 1.0, ao);

@@ -62,15 +62,10 @@ export function create(env) {
         albedo = mix(vec3(0.07, 0.10, 0.13), vec3(0.74, 0.75, 0.74), frame) * (1.0 - 0.55 * corner);
         gloss = mix(0.85, 0.15, frame);
         skyward = 1.0;
-        // Night: flats lit in short runs, most of them dim, and a soft cool light on the columns and slab edges
-        // so the helix still reads after dark. (A hash per window made a white checkerboard.)
-        vec2 cell = floor(g);
-        float share = uLitFraction * 0.5;
-        float hr = hash21(vec2(floor((cell.x + floor(hash11(cell.y * 3.7) * 3.0)) / 3.0), cell.y) + 9.0);
-        float tone = fract(hr * 17.3);
-        float lit = mix(share * 0.4, step(hr, share) * (0.15 + 0.85 * tone * tone) * step(0.2, hash21(cell + 4.0)), detail);
-        vec3 lamp = mix(vec3(1.0, 0.50, 0.20), vec3(1.0, 0.78, 0.50), tone);
-        emissive = (lamp * lit * (1.0 - frame) * 0.75 + vec3(0.036, 0.042, 0.055) * frame + vec3(0.012, 0.015, 0.022)) * uNight;
+        // Behind the glass, real rooms: colour by day, lamps after dark. The street lights do the rest (see
+        // landmarkMaterial); nothing glows by itself.
+        albedo = mix(albedo, texture(uFacadeColor, vec3(g * 0.25, 5.0)).rgb * 0.30, (1.0 - frame) * detail);
+        emissive = (roomsLit(g, 5.0, uLitFraction * 0.8, 9.0) * 1.3 + vec3(0.010, 0.011, 0.014) * frame) * uNight;
       }
     `,
   });

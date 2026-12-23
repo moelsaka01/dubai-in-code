@@ -383,3 +383,37 @@ First 10 seconds after a cold load, production build, tour playing, Intel Iris X
 Runs earlier the same day, while the laptop was slower, opened at 17 fps in the first second before the change and 47 after it. The opening size on High and Low is now 0.6 to 0.7 of full, so the first second is a little softer than before. The phone rows are this laptop at a phone's window size, not a phone. Loading takes as long as it did, 9 to 14 s here.
 
 **Corrected in LAUNCH.md:** the cost of v0.1 was still quoted from before the price correction above ($179, 25 prompts); it is about $116 and 34 prompts. The building count is 64,908, as in the data file.
+
+## After publishing v0.2 — a sharper first look (Opus 5.6, 2026-12-23)
+
+The city model and the baked light are unchanged. This is about how it is drawn and shown.
+
+**The live site, standing still:** on a laptop with built-in graphics High moves at about 60% of full resolution, and until now it also stood still at 60%. Now, half a second after the view and the slider stop, it is drawn at full resolution, each frame shifted by a fraction of a pixel and averaged with the ones before, up to 16. Thin floors, window grids and railings that were smeared become lines. The full picture fades in over a quarter of a second, and the first movement brings the smooth size back.
+
+- *What moves keeps moving.* Averaging would freeze or smear the water, the fountain and the traffic, so those pixels are marked and keep 60% of every new frame. The trade-off: they are a little less smooth-edged than the buildings around them, and while the view is still everything runs at the full-size rate, 25 to 40 ms a frame on this laptop, not at 60 fps.
+- *A dead end.* The first version changed the canvas size at every switch. The browser then finishes every frame it has in hand first, and the first movement after a rest stalled for 90 to 105 ms. Now the canvas keeps its full size and only the picture behind it changes. That costs about 1.5 ms a frame, which took 4 fps off the first three seconds, so it only starts when the view first comes to rest. That one switch still takes about 150 ms, at a moment when only the water is moving.
+- *During the tour nothing changes*, because the view never rests. The opening of the site is as sharp as it was, no sharper.
+- *Low and phones* do it too. A device that needs more than 60 ms for a full-size frame, frame after frame, goes back to its smooth size and stays there.
+
+First 10 seconds after a cold load, production build, tour playing, Intel Iris Xe laptop, published version and this one alternating (one entry per run):
+
+| Quality | Version | First 3 s, fps | All 10 s, fps | Worst frame, ms |
+|---|---|---|---|---|
+| High, 1920 x 1080 | published | 53 / 41 / 40 / 59 | 47 / 31 / 35 / 48 | 88 / 140 / 125 / 70 |
+| High, 1920 x 1080 | this one | 58 / 44 / 54 / 60 | 52 / 33 / 48 / 47 | 35 / 109 / 82 / 45 |
+| Low, 1920 x 1080 | published | 60 / 49 / 60 | 47 / 44 / 50 | 525 / 534 / 55 |
+| Low, 1920 x 1080 | this one | 59 / 60 / 60 | 52 / 50 / 48 | 41 / 44 / 40 |
+| Low, 390 x 844 phone size | published | 59 | 59 | 48 |
+| Low, 390 x 844 phone size | this one | 60 | 59 | 52 |
+
+The laptop was in a slow stretch for the second and third High pairs, for both versions. Two earlier Low pairs from that stretch (published 56 and 44 fps in the first 3 s, this one 33 and 42) are left out and were measured again. The phone rows are this laptop at a phone's window size, not a phone.
+
+**The demo video:** `scripts/film.mjs` drives the site in a headless Chrome with the clock stopped and moves it on by 1/60 s at a time, however long a frame takes. Every frame is drawn eight times at 3840 x 2160 and averaged, with every detailed model, shadow map and reflection redrawn for each one. On this laptop 24 seconds took 32 minutes at 3840 x 2160 (1.3 s a frame) and 18 minutes for the vertical cut at 1440 x 2560, and the drawn clips take 3.3 GB. The camera path and hours are in `scripts/film-cut.mjs`; `scripts/film-finish.py` adds the wipe, the credit and the title card.
+
+It shows more than the live site does in motion, and LAUNCH.md has the sentence that says so.
+
+**Two renders were lost.** The laptop went to sleep during the first. The second filled the memory: frames went from Chrome to ffmpeg over a local network port, at 33 MB each, and the computer's firewall held on to them, 10 GB in the end. They now go through a pipe. A colour error was caught in the same hour: ffmpeg 9 converts frames that carry no colour label, which would have made the videos about 5% darker than the site.
+
+**Found by checking the video frame against frame, and fixed on the site too:**
+- A thin streak blinked across the clouds for four frames. The noise took the whole and the fractional part of a number in two ways that can round differently. On the site, where the cloud picture is redrawn every 20 frames, it could stay for a third of a second.
+- The film grain came from a sine function that weaves a faint pattern at 4K.

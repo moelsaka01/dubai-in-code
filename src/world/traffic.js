@@ -56,7 +56,11 @@ export function createTraffic(env, traffic, heights = { step: 8, traffic: [] }, 
 
   const material = new THREE.ShaderMaterial({
     uniforms: { ...env.uniforms },
-    blending: THREE.AdditiveBlending,
+    blending: THREE.CustomBlending, // additive, and alpha 0: "this pixel moves" (see post.js, refining)
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.ZeroFactor,
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `

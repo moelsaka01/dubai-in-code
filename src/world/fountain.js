@@ -33,7 +33,11 @@ export function createFountain(env, nozzles = null, level = 0.6) {
 
   const material = new THREE.ShaderMaterial({
     uniforms: { ...env.uniforms, uFine: { value: nozzles ? 1 : 0 }, uJet: { value: nozzles ? new THREE.Vector3(0.55, 0.9, 52) : new THREE.Vector3(5, 2.6, TOP) } },
-    blending: THREE.AdditiveBlending,
+    blending: THREE.CustomBlending, // additive, and alpha 0: "this pixel moves" (see post.js, refining)
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.ZeroFactor,
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `

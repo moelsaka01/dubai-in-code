@@ -478,7 +478,7 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 col = mix(body * E * mix(1.0, 0.34, uNight) + vec3(0.002, 0.016, 0.020) * uNight * (1.0 - deep * 0.5), seen, clamp(fres * mix(1.35, 2.6, uNight), 0.0, 1.0));
     float shine = mix(420.0, 60.0, clamp(rough * 9.0, 0.0, 1.0));
     col += uLightColor * pow(max(dot(R, uLightDir), 0.0), shine) * (shine / 140.0) * smoothstep(0.6, 1.0, E.g) * (1.0 - uNight);
-    gl_FragColor = vec4(applyFog(col, vWorldPos), 1.0);
+    gl_FragColor = vec4(applyFog(col, vWorldPos), 0.0); // alpha 0: this pixel moves (see post.js, refining)
     ${OUTPUT}
   }
 `;
@@ -694,19 +694,19 @@ export async function loadDowntown(renderer, env, level = 'high') {
   cubeCamera.position.set(EAST + 60, 90, -(NORTH - 200));
   const lens = new THREE.PerspectiveCamera(), look = new THREE.Vector3(), at3 = new THREE.Vector3(), centre = new THREE.Vector3(EAST + 60, 0, -(NORTH - 200));
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-  let drawnFor = -9, face = 6, frameNo = 0, mirrorFor = '', detailed = high;
+  let drawnFor = -9, face = 6, frameNo = 0, mirrorFor = '', detailed = high, film = false;
   /** Which copy of each block to draw, and how much of it; nearest first, so that what it hides costs nothing. */
   const lod = (from, reflection, near) => {
-    const afar = from.distanceTo(middle) > AFAR;
+    const afar = !film && from.distanceTo(middle) > AFAR;
     rest.visible = afar;
     for (const c of blocks.values()) {
       const d = c.box.distanceToPoint(from), order = -200 + Math.min(d, 4000) * 0.02;
-      if (near) c.close = detailed && !!c.near && d < (c.close ? NEAR_KEEP : NEAR);
+      if (near) c.close = detailed && !!c.near && (film || d < (c.close ? NEAR_KEEP : NEAR));
       const close = near && c.close && !afar;
       if (c.near) {
         c.near.visible = close;
         c.near.renderOrder = order;
-        if (close) { const k = c.ranks; c.near.geometry.setDrawRange(c.nearStart * 6, (d > DETAIL_FAR[1] ? k.most : d > DETAIL_FAR[0] ? k.fine : k.count) * 6); }
+        if (close) { const k = c.ranks; c.near.geometry.setDrawRange(c.nearStart * 6, (film ? k.count : d > DETAIL_FAR[1] ? k.most : d > DETAIL_FAR[0] ? k.fine : k.count) * 6); }
       }
       c.far.forEach((mesh, i) => {
         if (!mesh) return;
@@ -718,8 +718,8 @@ export async function loadDowntown(renderer, env, level = 'high') {
     if (near) for (const w of whole) w.visible = afar;
     if (near) for (const t of things) {
       if (afar) { for (const mesh of t.meshes) mesh.visible = false; continue; }
-      const d = t.bounds.distanceToPoint(from), far = t.meshes.length > 1 && d > (t.car ? CAR_FAR : PLANT_FAR) ? 1 : 0;
-      t.meshes.forEach((mesh, i) => { mesh.visible = i === far && d < t.far; });
+      const d = t.bounds.distanceToPoint(from), far = t.meshes.length > 1 && d > (t.car ? CAR_FAR : PLANT_FAR) && !film ? 1 : 0;
+      t.meshes.forEach((mesh, i) => { mesh.visible = i === far && (film || d < t.far); });
     }
   };
   const hidden = (list, run) => { const seen = list.map((o) => { const v = o.visible; o.visible = false; return [o, v]; }); run(); seen.forEach(([o, v]) => { o.visible = v; }); };
@@ -731,6 +731,8 @@ export async function loadDowntown(renderer, env, level = 'high') {
       detailed = next === 'high';
       if (detailed && !this.fetched && !high) { this.fetched = true; unpacked('detail.bin').then(addDetail).catch((err) => console.error('[downtown]', err)); }
     },
+    /** For rendering a film frame by frame: every detail at every distance, both reflections redrawn for every frame. */
+    setFilm(on) { film = on; },
     /** Take the old buildings out of the tiles where this model stands, keeping them for the live shadow pass. */
     carve(tiles, burj, beacons) {
       // The red warning lights move with them, to the highest point of each new tower.
@@ -781,7 +783,7 @@ export async function loadDowntown(renderer, env, level = 'high') {
       fountain.update(camera);
       renderer.autoClear = true;
       if (from < 3500) {
-        if (Math.abs(env.t - drawnFor) > 0.03) { face = drawnFor < 0 ? -1 : 0; drawnFor = env.t; }
+        if (Math.abs(env.t - drawnFor) > (film ? 0.0005 : 0.03)) { face = drawnFor < 0 || film ? -1 : 0; drawnFor = env.t; }
         if (face < 6) {
           busy = true;
           hidden([...hide, lake, small, fountain.object], () => {
@@ -807,9 +809,9 @@ export async function loadDowntown(renderer, env, level = 'high') {
       // redraws the cube, and not every frame: waves hide the lag.
       own.uMirrorOn.value = from < 2200 && camera.position.y > WATER + 0.3 ? 1 : 0;
       const pose = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)},${camera.quaternion.x.toFixed(5)},${camera.quaternion.y.toFixed(5)},${camera.quaternion.z.toFixed(5)},${env.t.toFixed(3)},${window.innerWidth}`;
-      if (own.uMirrorOn.value && !busy && pose !== mirrorFor && frameNo++ % (from > 700 ? 7 : high ? 2 : 4) === 0) { // and not at all while nothing moves
+      if (own.uMirrorOn.value && (!busy || film) && pose !== mirrorFor && (film || frameNo++ % (from > 700 ? 7 : high ? 2 : 4) === 0)) { // and not at all while nothing moves
         mirrorFor = pose;
-        const share = (high ? REFLECT : 0.5) * (from > 700 ? 0.7 : 1), mw = Math.round(window.innerWidth * share), mh = Math.round(window.innerHeight * share);
+        const share = film ? 1 : (high ? REFLECT : 0.5) * (from > 700 ? 0.7 : 1), mw = Math.round(window.innerWidth * share), mh = Math.round(window.innerHeight * share);
         if (mirror.width !== mw || mirror.height !== mh) mirror.setSize(mw, mh);
         lens.copy(camera, false);
         camera.getWorldDirection(look);

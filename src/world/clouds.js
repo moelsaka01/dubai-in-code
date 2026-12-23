@@ -31,7 +31,7 @@ export function createClouds(renderer, env) {
         return fract((p3.x + p3.y) * p3.z);
       }
       float vnoise(vec2 p) {
-        vec2 i = floor(p), f = fract(p);
+        vec2 i = floor(p + 1e-4), f = clamp(p - i, 0.0, 1.0); // not fract(p): it can round the other way than floor(p) does, and a whole row of cloud blinked
         f = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
       }
@@ -52,8 +52,8 @@ export function createClouds(renderer, env) {
   let tick = 0;
   return {
     /** Redraw the layer now and then: it only drifts. */
-    update() {
-      if (tick++ % 20) return;
+    update(now = false) {
+      if (tick++ % 20 && !now) return;
       material.uniforms.uDrift.value = env.uniforms.uTime.value * 0.004;
       const prev = renderer.getRenderTarget();
       renderer.setRenderTarget(target);

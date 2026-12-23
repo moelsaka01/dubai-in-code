@@ -230,15 +230,16 @@ export function createCityMap(renderer, env) {
       renderer.setRenderTarget(prevTarget);
       return { data, size: MASK };
     },
-    /** Per frame: keep the shadow map in step with the sun, a strip at a time. */
-    update() {
+    /** Per frame: keep the shadow map in step with the sun, a strip at a time, or `whole` for a film. */
+    update(whole = false) {
       env.uniforms.uShadowOn.value = ready ? env.shadow : 0;
       if (!ready || env.shadow <= 0) return;
       const dir = env.uniforms.uLightDir.value;
-      if (!job && dir.angleTo(lastDir) > 0.006) job = { dir: dir.clone(), strip: 0 };
+      if (!job && dir.angleTo(lastDir) > (whole ? 1e-5 : 0.006)) job = { dir: dir.clone(), strip: 0 };
       if (!job) return;
       const prevTarget = renderer.getRenderTarget();
-      shadowStrip(job.dir, job.strip, job.strip + 1);
+      do shadowStrip(job.dir, job.strip, job.strip + 1); while (whole && ++job.strip < STRIPS);
+      if (whole) job.strip = STRIPS - 1;
       renderer.setRenderTarget(prevTarget);
       if (++job.strip === STRIPS) {
         lastDir.copy(job.dir);

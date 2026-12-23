@@ -1,4 +1,6 @@
-![Burj Khalifa and Downtown Dubai at dusk, drawn live in the browser](docs/hero.jpg)
+[![Burj Khalifa and Downtown Dubai from afternoon to night](docs/loop.webp)](docs/hero.jpg)
+
+<sub>Rendered frame by frame from the site at full quality and sped up; click for a [full-size still](docs/hero.jpg). The live site adapts its resolution to your device.</sub>
 
 ### [Open the live city: moelsaka01.github.io/dubai-in-code](https://moelsaka01.github.io/dubai-in-code/)
 
@@ -15,7 +17,7 @@ Downtown is new geometry: Burj Khalifa to its full 828 m, the towers around it, 
 
 ## Day and night
 
-The same view in the afternoon and at night.
+The same view in the afternoon and at night. The pictures on this page are drawn from the site at 3840 x 2160 and scaled down.
 
 | Afternoon | Night |
 |---|---|
@@ -81,7 +83,7 @@ python blender/pack.py bake/ public/textures
 python blender/ground.py <folder with the Poly Haven JPGs> public/textures
 ```
 
-`node scripts/shots.mjs <folder>` photographs eight fixed views of the running dev server and prints frame times; `scripts/sheet.py` puts two such folders side by side.
+`node scripts/film.mjs` draws the demo video frame by frame from the site, `scripts/film-finish.py` cuts it, and `scripts/film-stills.py` and `scripts/film-loop.py` make the pictures on this page; [LAUNCH.md](LAUNCH.md) has the commands. `node scripts/shots.mjs <folder>` photographs eight fixed views of the running dev server and prints frame times; `scripts/sheet.py` puts two such folders side by side.
 
 ## Rebuild Downtown
 
@@ -99,6 +101,7 @@ python blender/downtown/pack.py <dir> public/downtown
 
 ## Limits
 
+- The site draws at the resolution your device can keep smooth, so it is softer in motion than the pictures here. About half a second after the view and the slider stop, it redraws at full resolution and refines the picture. While the tour plays it stays at the smooth size.
 - In Downtown the camera stays above about 40 m. The streets are modelled to be seen from the air and do not hold up at eye level.
 - Downtown's shadows are baked: between noon and sunset they keep the direction they have in the afternoon. Its cars and people do not move.
 - Low has been tested at phone size in a desktop browser, not on a real phone.

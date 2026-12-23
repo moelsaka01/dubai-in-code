@@ -50,6 +50,15 @@ const QUALITY = {
   high: { dpr: 1.5, post: true, ao: true, shadowEvery: 4, treeShadows: true, lodFar: 7000, minorFar: 5000, plantFar: 2200, props: 1 },
   low: { dpr: 1, post: true, ao: false, shadowEvery: 8, treeShadows: false, lodFar: 4500, minorFar: 3000, plantFar: 0, props: 0.35 },
 };
+// The sharp picture. The moving picture is drawn at whatever size keeps it smooth; when the view and the hour have stood
+// still for a moment it is drawn at full size and refined (post.js), and the first movement brings the smooth size back.
+const SHARP = {
+  afterMs: 500,     // stand still this long first
+  fadeMs: 260,      // fade the full-size picture in over the smooth one
+  most: 16,         // frames averaged: edges and windows finer than a pixel stop crawling
+  moving: 0.6,      // water, the fountain and traffic keep this much of every new frame, so they keep moving
+  slowMs: 60,       // a device that needs longer than this for a full-size frame stays at its smooth size
+};
 const BARE_AFTER = 3; // slow windows in a row at the smallest scale before Low drops the post pipeline
 const FOV = 50;
 const FOV_UPRIGHT = 58; // taller than wide (a phone): room for the title above the spire and the controls below the lake
@@ -97,7 +106,10 @@ const GOVERNOR = {
 
 export function createApp(canvas) {
   const params = parseParams();
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const small = touch || Math.min(window.innerWidth, window.innerHeight) < 600;
+  // Smoothing by the canvas itself only matters in the bare mode, which only Low can fall back to.
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: params.q ? params.q === 'low' : small, powerPreference: 'high-performance' });
   renderer.info.autoReset = false; // count a whole frame, including the post passes
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(FOV, 1, 5, 60000);
@@ -123,26 +135,72 @@ export function createApp(canvas) {
   let level = 'high';
   let bare = false, bareCount = 0; // Low on a device too slow for the post pipeline: straight to the canvas
   const res = { enabled: true, scale: 1, sum: 0, n: 0, skip: 0, fast: 0, hold: 0, climbWait: GOVERNOR.climbWaitMs, lock: 0, lockWait: GOVERNOR.lockMs, trial: null, early: 0, start: null };
-  function resize() {
+  let canvasSize = '', roomy = false;
+  function resize(scale = res.scale) {
     const w = window.innerWidth, h = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, QUALITY[level].dpr) * res.scale;
-    renderer.setPixelRatio(dpr);
-    renderer.setSize(w, h, false);
+    const most = Math.min(window.devicePixelRatio || 1, QUALITY[level].dpr), dpr = most * scale;
+    // Once the view has stood still for the first time, the canvas keeps its full size and only the picture behind it
+    // changes (post.js enlarges it): a canvas that changes size makes the browser finish every frame it has in hand, a
+    // stall of up to 100 ms, which would show as soon as something moves. Enlarging costs about 1.5 ms a frame, so until
+    // then, which includes the opening of the tour, the canvas is as small as the picture.
+    const outer = bare || !roomy ? dpr : most, key = `${w},${h},${outer}`;
+    if (key !== canvasSize) {
+      canvasSize = key;
+      renderer.setPixelRatio(outer);
+      renderer.setSize(w, h, false);
+    }
     camera.aspect = w / h;
     camera.fov = w < h ? FOV_UPRIGHT : FOV;
     camera.updateProjectionMatrix();
-    post.setSize(w, h, dpr);
+    post.setSize(w, h, dpr, outer);
     env.uniforms.uPixelScale.value = (h * dpr) / (2 * Math.tan((camera.fov * Math.PI) / 360));
   }
   function setQuality(next) {
     if (!QUALITY[next]) return;
     if (next !== level) res.start = null; // measured for the other level
+    dull(true);
     level = next;
     bare = false;
     bareCount = 0;
     if (downtown) downtown.setLevel(level);
     ui.setQuality(level);
     resize();
+  }
+  const sharp = { n: 0, still: 0, fade: 0, ms: 0, off: false, pose: new Float64Array(8), enabled: true };
+  /** Back to the smooth size. `fresh`: something else changed as well, so a verdict of "too slow" is out of date. */
+  function dull(fresh = false) {
+    if (fresh) sharp.off = false;
+    sharp.still = 0;
+    if (!sharp.n) return;
+    sharp.n = 0;
+    resize();
+    res.skip = Math.max(res.skip, GOVERNOR.settleMs);
+    res.sum = res.n = 0;
+  }
+  /** Decide whether this frame is a sharp one: called once a frame, when the camera and the hour are final. */
+  function settle(ms, usePost) {
+    const p = camera.position, q = camera.quaternion, now = [p.x, p.y, p.z, q.x, q.y, q.z, q.w, env.t], was = sharp.pose;
+    // The end of a glide creeps on for a second or more: less than a tenth of a pixel a frame counts as standing still.
+    const same = now.every((v, i) => Math.abs(v - was[i]) < (i < 3 ? 0.02 : i < 7 ? 2e-5 : 1e-5));
+    was.set(now);
+    if (!same || !usePost || tour.playing || sharp.off || !sharp.enabled || (res.start && res.start.cost[0] > SHARP.slowMs)) return dull();
+    sharp.still += ms;
+    if (sharp.still < SHARP.afterMs) return;
+    if (!sharp.n) {
+      roomy = true;
+      resize(1);
+      sharp.fade = sharp.ms = 0;
+    } else {
+      sharp.fade += Math.min(ms, 50);
+      // Only frames that are slow one after another count: a single hitch (another tab, a busy machine) proves nothing.
+      if (sharp.n > 2 && ms < GOVERNOR.hitchMs) sharp.ms = sharp.ms ? sharp.ms * 0.9 + Math.min(ms, SHARP.slowMs * 2) * 0.1 : Math.min(ms, SHARP.slowMs);
+      if (sharp.n > 12 && sharp.ms > SHARP.slowMs) {
+        dull();
+        sharp.off = true;
+        return;
+      }
+    }
+    sharp.n++;
   }
   /** Feed one frame time (ms) to the resolution governor. */
   function govern(ms) {
@@ -172,7 +230,7 @@ export function createApp(canvas) {
     }
     res.fast = avg < GOVERNOR.fastMs ? res.fast + span : 0;
     if (level === 'low' && !bare && avg > GOVERNOR.slowMs && res.scale <= GOVERNOR.minScale + 1e-3) {
-      if (++bareCount >= BARE_AFTER) bare = true;
+      if (++bareCount >= BARE_AFTER) { bare = true; resize(); }
     } else bareCount = 0;
     // If the opening measurement says a smaller size cannot save enough, do not try: the picture would only change twice.
     const next = Math.max(GOVERNOR.minScale, res.scale * GOVERNOR.stepDown);
@@ -235,8 +293,6 @@ export function createApp(canvas) {
   camera.lookAt(tour.first.look);
 
   // Phones and tablets (coarse pointer or a narrow screen) start in Low; ?q overrides. Reduced motion: no automatic tour.
-  const touch = window.matchMedia('(pointer: coarse)').matches;
-  const small = touch || Math.min(window.innerWidth, window.innerHeight) < 600;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let autoTour = params.tour && !reducedMotion; // play once when the city has loaded, unless the user has already taken over
   function startTour() {
@@ -272,7 +328,7 @@ export function createApp(canvas) {
   env.setTime(tourTime(0)); // before the tour, and without it, the site opens on the tour's first frame
   ui.setTime(env.t);
   const perf = params.perf
-    ? createPerf(() => app.stats(), () => res, () => level)
+    ? createPerf(() => app.stats(), () => (sharp.n ? { scale: 1 } : res), () => (sharp.n ? `${level}, sharp` : level))
     : null;
 
   // URL parameters: quality, time of day and camera.
@@ -300,9 +356,26 @@ export function createApp(canvas) {
   window.addEventListener('keydown', takeOver);
   window.addEventListener('resize', () => {
     res.start = null; // measured for the other window size
+    dull(true);
     resize();
   });
   resize();
+
+  // ---- film ----
+  // For scripts/film.mjs, which draws a clip frame by frame: every tile, tree and detail at every distance, every map and
+  // reflection redrawn for every frame, and each frame averaged from as many shifted ones as asked for.
+  const FILM = { ...QUALITY.high, shadowEvery: 1, lodFar: Infinity, minorFar: Infinity, plantFar: Infinity, props: 4 };
+  let film = null;
+  function setFilm(on) {
+    film = on ? { n: 1, most: 1e9, moving: 0, mix: 1 } : null;
+    res.enabled = !on;
+    if (downtown) downtown.setFilm(on);
+    renderer.setAnimationLoop(on ? null : frame);
+    dull(true);
+    resize(on ? 1 : res.scale);
+    return film;
+  }
+  setFilm.state = () => film;
 
   // ---- loop ----
   let last = performance.now();
@@ -310,16 +383,17 @@ export function createApp(canvas) {
   function frame(now) {
     const last0 = last;
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
-    if (loaded && now > last) govern(now - last);
+    if (loaded && now > last && !sharp.n) govern(now - last);
     last = now;
     renderer.info.reset();
     env.tick(dt);
     if (tour.playing) tour.update(dt);
     else controls.update(dt);
-    const q = QUALITY[level];
+    const q = film ? FILM : QUALITY[level];
     const usePost = q.post && !bare;
+    if (loaded && !film) settle(now - last0, usePost);
     // With Downtown in front, the generic city is background: give its share of the frame to what is near.
-    const inTown = downtown && camera.position.y < 700 && nearHole(camera.position.x, camera.position.z, 700);
+    const inTown = !film && downtown && camera.position.y < 700 && nearHole(camera.position.x, camera.position.z, 700);
     let heavy = false; // one costly refresh a frame at most
     sky.update(camera);
     // Crisp shadows near the camera. Its own pass over buildings, landmarks, bridge decks and trees.
@@ -342,9 +416,9 @@ export function createApp(canvas) {
     if (!downtown) fountain.update(camera);
     if (traffic) traffic.update(dt);
     if (landmarks) landmarks.update(dt);
-    cityMap.update();
-    clouds.update();
-    post.render(env, usePost, dt, q.ao);
+    cityMap.update(!!film);
+    clouds.update(!!film);
+    post.render(env, usePost, dt, q.ao, film || (sharp.n ? { n: sharp.n, most: SHARP.most, moving: SHARP.moving, mix: Math.min(1, sharp.fade / SHARP.fadeMs) } : null));
     if (perf) perf.tick(now - last0, now);
     if (tourPending) {
       tourPending = false;
@@ -412,7 +486,7 @@ export function createApp(canvas) {
     }
     loaded = true;
     const governed = res.enabled;
-    res.enabled = false;
+    res.enabled = sharp.enabled = false;
     // Hidden night frames, one from the opening pose and one from close in (the next frame redraws the canvas before
     // anything is shown): the street lamps, the fountain and the nearer trees build their shaders and upload their
     // models here, behind the loading screen, not as hitches during the tour.
@@ -430,8 +504,15 @@ export function createApp(canvas) {
       camera.quaternion.copy(opening.quaternion);
     }
     env.setTime(opening.t);
+    // One full-size picture as well, so that its buffers and shaders exist before the view first stands still.
+    if (QUALITY[level].post) {
+      resize(1);
+      post.render(env, true, 0, QUALITY[level].ao, { n: 1, most: 1, moving: 1, mix: 1 });
+      resize();
+    }
     if (governed) chooseStart();
     res.enabled = governed;
+    sharp.enabled = true;
     last = performance.now();
     tourPending = true; // the tour starts at the end of the first frame that has the city in it
     return result;
@@ -442,7 +523,7 @@ export function createApp(canvas) {
   });
 
   const app = {
-    renderer, scene, camera, env, controls, tour, buildings, roads, props, ready, frame, cityMap, sunShadow, res, post,
+    renderer, scene, camera, env, controls, tour, buildings, roads, props, ready, frame, cityMap, sunShadow, res, post, sharp, setFilm,
     get landmarks() { return landmarks; },
     get downtown() { return downtown; },
     setQuality,

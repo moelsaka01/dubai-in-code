@@ -114,7 +114,7 @@ export function createWater(env) {
 
         col = applyFog(col, vWorldPos);
         col *= 1.0 + (hash21(gl_FragCoord.xy) - 0.5) * 0.03;
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, 0.0); // alpha 0: this pixel moves (see post.js, refining)
         ${OUTPUT}
       }
     `,

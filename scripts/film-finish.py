@@ -44,14 +44,14 @@ w, h = W / u, H / u
 if cut == "wide":
     # dark on the left, where the words are; the tower stands on the right
     shade = Image.linear_gradient("L").rotate(90).resize((W, H)).point(lambda v: round(max(0, 215 - v * 1.25)))
-    words = [(110, 400, "ls", "Dubai in Code", "seguisb", 92), (114, 462, "ls", "Downtown modelled in Blender,", "segoeui", 34), (114, 508, "ls", "the rest generated from OpenStreetMap.", "segoeui", 34),
+    words = [(110, 400, "ls", "Dubai in Code", "seguisb", 92), (114, 462, "ls", "Downtown built with Python and Blender,", "segoeui", 34), (114, 508, "ls", "the rest generated from OpenStreetMap.", "segoeui", 34),
              (114, 604, "ls", "Live in your browser", "segoeui", 34), (114, 656, "ls", LINK, "seguisb", 42)]
     labels, credit = ((60, 100, "ls", "v0.1", "seguisb", 54), (w - 60, 100, "rs", "v0.2", "seguisb", 54)), (w - 28, h - 24, "rs", CREDIT, "segoeui", 20)
 else:
     # dark at the foot, clear of the buttons the apps put over the last 300 pixels
     shade = Image.linear_gradient("L").resize((W, H)).point(lambda v: round(min(225, max(0, (v - 95) * 3))))
     m = w / 2
-    words = [(m, 1250, "ms", "Dubai in Code", "seguisb", 104), (m, 1322, "ms", "Downtown modelled in Blender,", "segoeui", 38), (m, 1372, "ms", "the rest generated from OpenStreetMap.", "segoeui", 38),
+    words = [(m, 1250, "ms", "Dubai in Code", "seguisb", 104), (m, 1322, "ms", "Downtown built with Python and Blender,", "segoeui", 38), (m, 1372, "ms", "the rest generated from OpenStreetMap.", "segoeui", 38),
              (m, 1462, "ms", "Live in your browser", "segoeui", 38), (m, 1518, "ms", LINK, "seguisb", 46)]
     labels, credit = ((60, 210, "ls", "v0.1", "seguisb", 64), (w - 60, 210, "rs", "v0.2", "seguisb", 64)), (m, 1590, "ms", CREDIT, "segoeui", 24)
 

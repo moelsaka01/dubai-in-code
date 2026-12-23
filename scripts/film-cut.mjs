@@ -22,6 +22,9 @@ function curve(rows, s) {
   });
 }
 
+// The same, from metres east and north on the city's own map (as in src/camera/tour.js), for places outside Downtown.
+const map = (s, e, n, h, te, tn, th, fov) => [s, e - 7754, n - 5782.5, h, te - 7754, tn - 5782.5, th, fov];
+
 // seconds, camera x y h, target x y h, vertical field of view
 const CUTS = {
   wide: [
@@ -32,6 +35,19 @@ const CUTS = {
     [19.6, 270, -985, 300, -25, 0, 374, 56],
     [23, 235, -990, 305, -330, -60, 374, 56],
     [24, 232, -990, 305, -345, -63, 374, 56],
+  ],
+  // The other places in the full video (scripts/film-full.py).
+  lake: [
+    [0, 330, -800, 150, -25, 0, 345, 57],
+    [6.5, 215, -790, 120, -25, 0, 350, 59],
+  ],
+  close: [
+    [0, 330, -560, 215, -60, -70, 95, 50],
+    [6, 190, -640, 185, -50, -60, 130, 50],
+  ],
+  sail: [
+    map(0, -1890, -40, 95, -1262, -372, 150, 46),
+    map(5.5, -1800, 110, 85, -1262, -372, 150, 46),
   ],
   // One picture each, for the README and the link preview.
   hero: [[0, 380, -960, 290, -25, 0, 374, 55]],
@@ -47,7 +63,7 @@ const CUTS = {
     [24, 240, -990, 290, -25, 0, 305, 67],
   ],
 };
-const STILL_HOURS = { hero: 0.7, day: 0.3, night: 0.92, card: 0.72 };
+const STILL_HOURS = { hero: 0.7, day: 0.3, night: 0.92, card: 0.72, lake: 0.92, close: 0.3, sail: 0.62 };
 // seconds, hour of the slider (0 noon, 1 night)
 const HOURS = [[0, 0.3], [5.5, 0.32], [9.5, 0.56], [13, 0.7], [17, 0.86], [20, 0.93], [24, 0.94]];
 

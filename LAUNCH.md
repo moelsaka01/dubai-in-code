@@ -2,21 +2,23 @@
 
 ## Headline
 
-> Dubai in 3D, in the browser. Downtown is modelled in Blender; the rest of the city, about 65,000 buildings, is generated from OpenStreetMap. Drag the slider from noon to night. Built with Claude.
+> Dubai in 3D, in the browser. Downtown is built with Python and Blender; the rest of the city, about 65,000 buildings, is generated from OpenStreetMap. Drag the slider from noon to night. Built with Claude.
 
-Numbers to quote (from BUILD_LOG.md): 64,908 buildings, 2.8 MB of city data. v0.1 took 34 prompts and about $116 at API prices; v0.2 is not costed, so say "v0.1" next to that figure. Honest caveats to include: only about 11% of building heights are in OSM and the rest are estimated; Downtown's storeys, balconies and planting are set by hand after photographs, not surveyed.
+Numbers to quote (from BUILD_LOG.md): 64,908 buildings, 2.8 MB of city data. v0.1 took 34 prompts and about $116 at API prices; v0.2 is not costed, so say "v0.1" next to that figure. Honest caveats to include: only about 11% of building heights are in OSM and the rest are estimated; Downtown's storeys, balconies and planting are values in the code chosen by looking at photographs, not surveyed.
 
-Do not say: "no 3D software", "only map data and code" (true of v0.1, not of v0.2), or anything that promises a photograph.
+Do not say: "modelled in Blender" (it sounds like hand modelling: Python scripts build Downtown and Blender calculates its light), "no 3D software", "only map data and code" (true of v0.1, not of v0.2), or anything that promises a photograph.
 
 ## Draft post (short)
 
-v0.1 of this was map data and code only. In v0.2, Downtown Dubai is a real model: Burj Khalifa to its full 828 m, the towers around it, the mall, the Souk and the fountain lake, built in Blender from OpenStreetMap outlines, with light baked for day and night. The rest of the city, from the Marina to Business Bay, is still generated from OpenStreetMap in your browser.
+v0.1 of this was map data and code only. In v0.2, Downtown Dubai is real 3D geometry: Burj Khalifa to its full 828 m, the towers around it, the mall, the Souk and the fountain lake, built with Python and Blender from OpenStreetMap outlines, with light calculated for day and night. No building was modelled by hand. The rest of the city, from the Marina to Business Bay, is still generated from OpenStreetMap in your browser.
 
 Try it: https://moelsaka01.github.io/dubai-in-code/. Code and the full build log, dead ends included: https://github.com/moelsaka01/dubai-in-code. Map data © OpenStreetMap contributors (ODbL).
 
 ## The video
 
-24 seconds, no interface, the OSM credit on every frame: v0.1 wiped to v0.2 from the same camera, Downtown by day, sunset, Burj Khalifa lit at night, a title card with the link. No music. Three files, not in the repository because of their size:
+**The full one, to post:** `dubai-in-code-full-1080p.mp4`, 48.5 seconds with music: v0.2 on its own, then v0.1 against v0.2 by day and at night.
+
+**The short ones:** 24 seconds, no interface, the OSM credit on every frame: v0.1 wiped to v0.2 from the same camera, Downtown by day, sunset, Burj Khalifa lit at night, a title card with the link. No music. Three files, not in the repository because of their size:
 
 - `dubai-in-code-4k.mp4`: the master, 3840 x 2160, 60 fps.
 - `dubai-in-code-1080p.mp4`: for LinkedIn and X.
@@ -45,6 +47,20 @@ python scripts/film-loop.py wide.mkv docs/loop.webp
 ```
 
 The camera path is in `scripts/film-cut.mjs`.
+
+**The full video** (48.5 s, with music): v0.2 on its own for 30 s, then v0.1 against v0.2 by day and at night. It uses `wide.mkv` from above and five short clips, about 35 minutes more:
+
+```bash
+node scripts/film.mjs http://localhost:4173/ <clips>/close.mkv --cut close --to 6
+node scripts/film.mjs http://localhost:4173/ <clips>/sail.mkv --cut sail --to 5.5
+node scripts/film.mjs http://localhost:4173/ <clips>/lake.mkv --cut lake --to 6.5
+node scripts/film.mjs <v0.1 build> <clips>/old-day.mkv --to 3.4
+node scripts/film.mjs <v0.1 build> <clips>/old-night.mkv --cut lake --to 3.4
+python scripts/film-music.py music.wav                                 # needs numpy and scipy
+python scripts/film-full.py <clips> music.wav dubai-in-code-full.mp4   # add 2160 for 4K
+```
+
+The music is an original piece that `scripts/film-music.py` writes and plays itself: no samples, no recordings, nothing to license or credit.
 
 ## Before posting
 

@@ -417,3 +417,11 @@ It shows more than the live site does in motion, and LAUNCH.md has the sentence 
 **Found by checking the video frame against frame, and fixed on the site too:**
 - A thin streak blinked across the clouds for four frames. The noise took the whole and the fractional part of a number in two ways that can round differently. On the site, where the cloud picture is redrawn every 20 frames, it could stay for a third of a second.
 - The film grain came from a sine function that weaves a faint pattern at 4K.
+
+## v0.2.1 (Opus 5.6, 2026-12-23)
+
+- **Sharper when the view is still**, on High and Low: the section above has the how, the trade-offs and the numbers.
+- **The streak that blinked across the clouds is gone**, and so is the faint pattern in the film grain.
+- **New README pictures and link preview**, drawn at 3840 x 2160 and scaled down, and a moving picture at the top.
+- **Wording:** "modelled in Blender" and "set by hand" read like hand modelling. Python scripts make every building, tree and car in Downtown, their details are values and rules in the code, and Blender calculates the light. The README, the page descriptions, the link preview and the videos now say "built with Python and Blender". For the leaves and bark, two CC0 tree packages were downloaded from Poly Haven; only pictures from one of them are used, not the models.
+- **A 48-second video with music** (`scripts/film-full.py`, `scripts/film-music.py`). A sunset comparison was cut from it: v0.1's sunset sky is more colourful than v0.2's.

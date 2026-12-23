@@ -44,7 +44,7 @@ save(sheet, "docs/v01-v02.jpg", 86)
 
 # The link preview: 1200 x 630, words on the left, the tower on the right.
 card = still(new, "card", (1200, 630))
-words = [((56, 64), "Dubai in Code", font("seguisb", 62)), ((60, 150), "Downtown modelled in Blender,", font("segoeui", 27)),
+words = [((56, 64), "Dubai in Code", font("seguisb", 62)), ((60, 150), "Downtown built with Python and Blender,", font("segoeui", 27)),
          ((60, 186), "the rest from OpenStreetMap.", font("segoeui", 27)), ((60, 222), "Live in your browser.", font("segoeui", 27))]
 shadow = Image.new("L", card.size, 0)
 for at, text, f in words:

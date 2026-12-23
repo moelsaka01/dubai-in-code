@@ -1,6 +1,6 @@
 // Draws the demo clip frame by frame from the site itself, in a headless Chrome, and hands the frames to ffmpeg.
 //
-//   node scripts/film.mjs <site url> <out.mkv> [--cut wide|tall] [--size 3840x2160] [--from 0] [--to 24] [--samples 8]
+//   node scripts/film.mjs <site url> <out.mkv> [--cut wide|tall|close|lake|sail] [--size 3840x2160] [--from 0] [--to 24] [--samples 8]
 //   node scripts/film.mjs <site url> <folder> --stills 0.5,7,12 ...       PNGs instead of a clip
 //
 // It is not a screen recording: time advances by exactly 1/60 s a frame however long a frame takes to draw. Every frame

@@ -21,7 +21,8 @@ export function createFountain(env, nozzles = null, level = 0.6) {
     for (let k = 0; k < drops; k++) {
       const i = j * drops + k;
       base[i * 3] = east; base[i * 3 + 1] = level; base[i * 3 + 2] = -north;
-      info[i * 3] = f; info[i * 3 + 1] = (k + 0.5) / drops; info[i * 3 + 2] = ((j * 37 + k * 11) % 17) / 17;
+      info[i * 3] = f; info[i * 3 + 1] = Math.pow((k + 0.5) / drops, 0.8); // droplets crowd near the top, where they slow down
+      info[i * 3 + 2] = ((j * 37 + k * 11) % 17) / 17;
     }
   }
   const geometry = new THREE.BufferGeometry();
@@ -31,13 +32,14 @@ export function createFountain(env, nozzles = null, level = 0.6) {
   geometry.boundingSphere = new THREE.Sphere(centre.clone(), (EAST - WEST) / 2 + TOP);
 
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...env.uniforms, uFine: { value: nozzles ? 1 : 0 }, uJet: { value: nozzles ? new THREE.Vector3(0.4, 0.8, 46) : new THREE.Vector3(5, 2.6, TOP) } },
+    uniforms: { ...env.uniforms, uFine: { value: nozzles ? 1 : 0 }, uJet: { value: nozzles ? new THREE.Vector3(0.55, 0.9, 52) : new THREE.Vector3(5, 2.6, TOP) } },
     blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,
     vertexShader: /* glsl */ `
       attribute vec3 aInfo;
       uniform float uTime;
+      uniform float uNight;
       uniform float uPixelScale;
       uniform vec3 uJet; // droplet size at the foot and the top (m), and how high this fountain throws
       varying float vGlow;
@@ -54,7 +56,7 @@ export function createFountain(env, nozzles = null, level = 0.6) {
         vec3 p = position;
         p.y += h * up;
         // Water thrown up slows and spreads: the column widens and leans a little toward the top.
-        float spread = up * up * (1.5 + h * 0.035);
+        float spread = up * up * (uJet.z < 60.0 ? 0.35 + h * 0.022 : 1.5 + h * 0.035);
         p.x += sin(seed * 40.0 + uTime * 2.3) * spread;
         p.z += cos(seed * 23.0 + uTime * 1.9) * spread;
         vWorldPos = p;
@@ -62,7 +64,7 @@ export function createFountain(env, nozzles = null, level = 0.6) {
         float d = max(-mv.z, 1.0);
         float px = mix(uJet.x, uJet.y, up) * uPixelScale / d;
         gl_PointSize = clamp(px, 1.5, 40.0);
-        vGlow = mix(1.0, 0.45, up) * min(1.0, px / 1.5) * smoothstep(0.0, 4.0, h);
+        vGlow = smoothstep(0.05, 0.4, uNight) * mix(1.0, 0.45, up) * min(1.0, px / 1.5) * smoothstep(0.0, 4.0, h);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -85,7 +87,8 @@ export function createFountain(env, nozzles = null, level = 0.6) {
   return {
     object: points,
     update(camera) {
-      points.visible = camera.position.distanceTo(centre) < FAR;
+      // The show runs from dusk. By day the water is still, as it is between the real ones.
+      points.visible = env.night > 0.05 && camera.position.distanceTo(centre) < FAR;
     },
   };
 }

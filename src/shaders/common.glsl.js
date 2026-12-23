@@ -91,7 +91,7 @@ vec3 skyColor(vec3 d) {
 // High thin cloud: how much of it lies in direction d, and its colour. Shared by the dome and by reflections.
 float cloudCover(vec3 d) {
   vec2 cp = d.xz / (max(d.y, 0.0) + 0.12) * 1.6;
-  return texture2D(uCloudMap, cp / 24.0 + 0.5).r * smoothstep(0.02, 0.25, d.y) * mix(0.55, 0.04, uNight);
+  return texture2D(uCloudMap, cp / 24.0 + 0.5).r * smoothstep(0.02, 0.25, d.y) * mix(0.40, 0.04, uNight);
 }
 
 vec3 cloudColor(vec3 d) {

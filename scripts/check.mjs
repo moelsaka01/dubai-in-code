@@ -125,6 +125,13 @@ for (const f of files) {
     boxes.push([e0 + x0, e0 + x1, n0 + y0, n0 + y1, b.height + 50]); // + 50 m: crowns and masts stand above the tagged height
   }
 }
+// The modelled Downtown: every tower and block of it, from the bounds in its own file (east and north of its origin).
+{
+  const { gunzipSync } = await import('node:zlib');
+  const raw = gunzipSync(fs.readFileSync(path.join(tilesDir, '../../downtown/town.bin')));
+  const head = JSON.parse(raw.subarray(4, 4 + raw.readUInt32LE(0)).toString());
+  for (const [g, , , , , , x0, y0, , x1, y1, z1] of head.cells) if (g < 998 && z1 >= 60) boxes.push([7754 + x0, 7754 + x1, 5782.5 + y0, 5782.5 + y1, z1 + 20]);
+}
 const marks = Object.values(LANDMARKS).map((l) => [...project(l.lat, l.lon), l.clear + 20, l.height]);
 const MARGIN = 25;
 let hits = 0, prev = null, maxSpeed = 0, minY = Infinity;

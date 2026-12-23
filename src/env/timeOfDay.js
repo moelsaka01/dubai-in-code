@@ -12,9 +12,9 @@ const L = (r, g, b) => new THREE.Color().setRGB(r, g, b, THREE.LinearSRGBColorSp
 // el/az: sun elevation and compass azimuth in degrees. fog: haze density per metre at sea level.
 const KEYS = [
   { t: 0.0, el: 70, az: 205, zenith: S(0x1f57ae), horizon: S(0xb4cbdc), glow: S(0xfff0d0, 0.1), sun: L(1.45, 1.38, 1.24),
-    ambSky: L(0.17, 0.22, 0.31), ambGround: L(0.20, 0.17, 0.12), water: S(0x0b4f68), fog: 3.6e-5, exposure: 1.08, night: 0, lit: 0, bloom: 0, stars: 0 },
+    ambSky: L(0.17, 0.22, 0.31), ambGround: L(0.20, 0.17, 0.12), water: S(0x0b4f68), fog: 3.6e-5, exposure: 1.18, night: 0, lit: 0, bloom: 0, stars: 0 },
   { t: 0.3, el: 33, az: 255, zenith: S(0x2156a8), horizon: S(0xbccbd4), glow: S(0xffe2b0, 0.25), sun: L(1.55, 1.40, 1.13),
-    ambSky: L(0.15, 0.19, 0.28), ambGround: L(0.18, 0.145, 0.10), water: S(0x0b4860), fog: 4.4e-5, exposure: 1.1, night: 0, lit: 0.02, bloom: 0, stars: 0 },
+    ambSky: L(0.15, 0.19, 0.28), ambGround: L(0.18, 0.145, 0.10), water: S(0x0b4860), fog: 4.4e-5, exposure: 1.22, night: 0, lit: 0.02, bloom: 0, stars: 0 },
   // Golden hour and sunset: a strong warm sun against a cool, dim sky fill. The contrast between the two is what
   // gives the evening its definition; with a warm fill everything turns one shade of orange.
   { t: 0.5, el: 8, az: 285, zenith: S(0x3f6a9c), horizon: S(0xf0b478), glow: S(0xff9c44, 1.0), sun: L(1.9, 1.08, 0.50),

@@ -48,7 +48,7 @@ lake = max(parts(water), key=lambda p: p.area)
 blds = []
 for e in els:
     t = e.get('tags', {})
-    if e['type'] == 'node' or not ('building' in t or t.get('building:part') and e['id'] in (532836513, 1047612082, 532836516, 934736560, 934736558)): continue
+    if e['type'] == 'node' or not ('building' in t or t.get('building:part') and e['id'] in (532836513, 1047612082, 532836516, 934736560)): continue
     if t.get('building') in ('construction',) and 'height' not in t: continue
     p = poly(e)
     if p.is_empty or not p.intersects(REGION.buffer(260)): continue
@@ -226,6 +226,7 @@ STYLE = {  # id: (style, height or None to keep the map's, levels of setback at 
     838984831: ('curve', 250), 838984833: ('curve', 98), 1047612077: ('dark', 279), 1047612078: ('glassy', 280), 1529564060: ('glassy', 262), 1529564059: ('glassy', 171),
     934736560: ('veil', 168), 532836514: ('veil', 141), 532833875: ('stone', 134), 532833876: ('stone', 155), 532833871: ('stone', 120), 532833868: ('stone', 120), 532833866: ('stone', 160),
     532833864: ('stone', 125), 106309509: ('curve', 192), 1047612079: ('wave', 172), 723560000: ('dark', 193), 475848632: ('opera', 30), 18195959: ('mall', 21), 723559997: ('podium', 14),
+    1041684723: ('podium', 18), 723558047: ('curve', 264),  # Address Sky View: the map gives its whole site the towers' height
     47516030: ('mall', 24), 532855111: ('stone', 134), 532855112: ('stone', 134), 532855113: ('stone', 134), 1472040127: ('glassy', 170), 723559993: ('dark', 200), 723559994: ('dark', 150),
 }
 masses = []
@@ -257,6 +258,9 @@ for b in blds:
     for hh, gs in by.items():
         for g in parts(shapely.affinity.rotate(unary_union(gs).buffer(.01), a, origin=(0, 0), use_radians=True)):
             if g.area > 12: masses.append({'id': b['id'], 'style': 'old', 'h': hh, 'poly': g.simplify(.1)})
+# Address Sky View has two towers and the map only draws one: the other is its twin, turned about the middle of the site
+site, one = [next((m['poly'] for m in masses if m['id'] == i), None) for i in (1041684723, 723558047)]
+if site is not None and one is not None: masses.append({'id': 723558048, 'style': 'curve', 'h': 237., 'poly': shapely.affinity.rotate(one, 180, origin=site.centroid).buffer(-.5).intersection(site.buffer(-3))})
 # the valleys between the Burj's wings are narrower than the map draws them: close them, lower ones first to stop
 done = Polygon()
 for T in (660, 545, 360, 160):

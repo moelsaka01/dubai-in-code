@@ -271,7 +271,7 @@ No slower within the noise (about ±1.5 ms between readings of the same code). T
 
 ## Version 0.2.0 — realism (Opus 5.6, 2026-12-22)
 
-**Why:** viewers said the city looked like a Roblox game, above all at night. Four earlier passes had tuned shaders on plain boxes; this one changed what the boxes are made of and where the light comes from.
+**Why:** the brief for this version was that the city must stop looking like a game, above all at night. Four earlier passes had tuned shaders on plain boxes; this one changed what the boxes are made of and where the light comes from.
 
 **Done:**
 - **Night light lands on things.** 74,535 street lamps, coloured by district and spaced by road class, are splatted once into a 4096² light field that ground, roads, walls, trees and landmarks all read. Beacons went from large red balls to small bright points.
@@ -327,3 +327,59 @@ python blender/downtown/pack.py <dir> public/downtown
 30 fps is reached without margin. The full-speed figures were taken before the leafier trees and detailed cars went in; those add about 0.8 ms at street level. Runs in the slow state went as low as 8 fps for a few seconds after loading.
 
 **Download:** 10.8 MB extra (`downtown.bin` 9.2, two light maps 1.6), fetched only on High.
+
+## Downtown, final round (Opus 5.6, 2026-12-23, not released)
+
+**What was broken:** above about 640 m Burj Khalifa was a row of floating slices. Each upper tier started from its tallest neighbour, so only its top five metres were built, and the core stopped at 641 m. Tiers now start where the one below ends. Every tower was then checked from four sides and above, in the detailed and the distant copy: 748 loose parts (hovering roof units, pergola slats, a collar) are down to none in the detailed copy, ten open crowns are closed, and the walls between touching buildings are filled in.
+
+**Also wrong, found on the way:**
+- The map gives the whole site of Address Sky View the height of its towers, so it stood as one 264 m block. It is now a podium with two towers and their bridge. The map draws only one of the towers; the second is its mirror image.
+- The mall's roof runs past the baked light picture. Its outer part had light only at corners 5 to 10 m apart, which smeared. It now uses the live sun shadow, blended in over 45 m.
+- The last entry said raised roads were left out. There are none inside the area in the map data. What was missing were seven footbridges over the lake, and those are built now.
+
+**How it is drawn now:** two copies of the model. `town.bin` is for everyone: large walls whose floors and windows the shader draws. `detail.bin` is loaded on High for what is within about 260 m. Low gets the first copy with smaller light maps, so phones no longer show the old city there.
+
+**The slow moments:** timed pass by pass, the drops hit every pass at the same instant, fixed-cost full-screen ones included. That is the graphics chip slowing down or being shared with another program, and the page cannot prevent it. What the page can do is ask for less: distant copies, blocks out of sight skipped, and the shadow map, lake mirror and reflection cube never redrawn in the same frame, or at all while nothing they show has changed.
+
+**Street level:** trees and palms have leaves from a CC0 scan, and the cars are remodelled. No realistic car with a clear CC0 licence turned up. At eye level it still looks like a game, so the camera stays above about 40 m in Downtown.
+
+**Late finds:** a sloped glass base inside Boulevard Plaza Tower 2 had been built as a separate stone block sticking out of the tower; it is gone. The tour froze for 0.3 to 0.7 s at dusk, when the lamp, fountain and near-tree shaders were first built; that now happens behind the loading screen, and the worst frame in two tour runs was 74 ms. Beyond 950 m the small pieces of Downtown are drawn merged: about 150 draw calls in the opening view, down from 530.
+
+**Frame rates:** 1920 x 1080, High, Intel Iris Xe laptop, versions alternating, two runs each. Fps, first run / second run. Taken just before the two late finds above were fixed.
+
+| View | Governor off, still: v0.2 | new | Governor on, moving: v0.2 | new |
+|---|---|---|---|---|
+| Opening, day | 11.8* / 37.6 | 37.3 / 42.5 | 21.8* / 59.6 | 51.6 / 60.0 |
+| Opening, night | 42.1 / 39.0 | 40.6 / 33.1 | 60.0 / 55.5 | 53.8 / 50.7 |
+| Wide, day | 40.5 / 44.5 | 45.0 / 45.0 | not run | not run |
+| Closer, day | 20.5* / 42.2 | 42.7 / 42.1 | 59.4 / 57.2 | 59.4 / 57.2 |
+| Closer, night | 38.7 / 41.4 | 39.8 / 43.6 | 54.2 / 53.0 | 52.8 / 56.6 |
+| Lake, day | 42.3 / 35.9 | 39.7 / 39.5 | not run | not run |
+| Lake, night | 41.8 / 38.9 | 39.0 / not run | 57.3 / 55.0 | 42.9 / 45.9 |
+
+\* The first run of a series, slow because the laptop was still settling; ignore it. With the governor on, the new version often settled at a lower render scale (0.55 to 0.82, against 0.75 to 0.82), so it is still somewhat heavier than v0.2. The first 20 seconds of the tour with the governor on: 57 and 44 fps.
+
+**Low at phone size:** 390 x 844 at 2x with touch emulation, on this laptop's graphics chip: 11 to 14 ms a frame. This is not a test on a real phone.
+
+**Extra download:** 11.4 MB on High, 2.7 MB on Low.
+
+## Version 0.2.0 — before publishing (Opus 5.6, 2026-12-23)
+
+**Phones:** the landmark buttons covered the top of Burj Khalifa. They are now one row to swipe, just above the controls, which also fit on one row. An upright window gets a 58 degree view in place of 50, so the whole tower stands between the title and the buttons, down to 375 x 635 (about what is left once the browser's bars show). The help line names touch gestures on touch screens and sits on its own dark plate. The drag that stops the tour now also turns the view; before, the first drag only stopped it. The `?perf` box no longer stretches: its phone rule came before its base rule in the stylesheet and lost.
+
+**Slow start:** two causes. The page opened at full size and shrank only after the first second; and one noisy reading in the first seconds could undo that reduction and lock it out for 30 s, which left one run at 25 fps. Now the first size is measured behind the loading screen, from hidden frames of the opening view at two sizes, before the city is shown. For 12 s after that the governor judges in 0.45 s windows and locks for 4 s at most, and it skips a reduction that its own measurement says cannot help.
+
+First 10 seconds after a cold load, production build, tour playing, Intel Iris Xe laptop, before and after alternating (one column entry per run):
+
+| Quality | Version | First second, fps | First 3 s, fps | All 10 s, fps | Worst frame, ms | Size changes |
+|---|---|---|---|---|---|---|
+| High, 1920 x 1080 | before | 34 / 32 / 31 | 47 / 47 / 47 | 47 / 45 / 47 | 123 / 130 / 138 | 4 / 3 / 3 |
+| High, 1920 x 1080 | after | 59 / 58 / 59 | 60 / 58 / 60 | 54 / 49 / 54 | 44 / 53 / 58 | 0 / 0 / 0 |
+| Low, 1920 x 1080 | before | 33 / 33 / 38 | 49 / 47 / 49 | 50 / 47 / 40 | 178 / 164 / 156 | 2 / 4 / 3 |
+| Low, 1920 x 1080 | after | 60 / 54 / 59 | 60 / 56 / 60 | 57 / 54 / 57 | 50 / 70 / 49 | 0 / 0 / 0 |
+| Low, 390 x 844 phone size | before | 53 | 58 | 59 | 112 | 0 |
+| Low, 390 x 844 phone size | after | 59 | 60 | 60 | 37 | 2 |
+
+Runs earlier the same day, while the laptop was slower, opened at 17 fps in the first second before the change and 47 after it. The opening size on High and Low is now 0.6 to 0.7 of full, so the first second is a little softer than before. The phone rows are this laptop at a phone's window size, not a phone. Loading takes as long as it did, 9 to 14 s here.
+
+**Corrected in LAUNCH.md:** the cost of v0.1 was still quoted from before the price correction above ($179, 25 prompts); it is about $116 and 34 prompts. The building count is 64,908, as in the data file.

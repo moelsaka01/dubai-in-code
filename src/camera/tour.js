@@ -1,6 +1,6 @@
 // The intro fly-through. Position and look-at run on two Catmull-Rom splines that share one parameter;
 // keyframe times are mapped to that parameter with a monotone cubic, so speed changes smoothly and the
-// camera starts and ends at rest. The tour also drives time of day from golden hour into night.
+// camera starts and ends at rest. The tour also drives time of day from afternoon into night.
 import * as THREE from 'three';
 
 /** (east, north, height) in metres -> scene vector. */
@@ -8,23 +8,23 @@ const P = (e, n, h) => new THREE.Vector3(e, h, -n);
 
 // `at` is seconds from the start.
 export const TOUR_KEYS = [
-  { at: 0, pos: P(-8700, -6650, 85), look: P(-7432, -7195, 125) }, // offshore of Bluewaters, close enough that Ain Dubai fills a third of the frame
-  { at: 5, pos: P(-8350, -8150, 290), look: P(-6600, -7400, 110) }, // swing round the island toward the Marina
-  { at: 9, pos: P(-6750, -7800, 390), look: P(-5276, -6442, 190) }, // up the Marina toward Cayan Tower
-  { at: 13, pos: P(-5800, -6450, 410), look: P(-5700, -4700, 40) }, // past Cayan, turning to the Palm
-  { at: 17, pos: P(-5250, -4750, 560), look: P(-7300, -2300, 0) }, // climb over the trunk toward Atlantis
-  { at: 21, pos: P(-4900, -2000, 430), look: P(-1280, -367, 150) }, // off the trunk, turn down the coast
-  { at: 24, pos: P(-3350, -350, 230), look: P(-1280, -367, 160) }, // low along the shore: the sea is empty, so do not linger over it
-  { at: 27, pos: P(-1930, 90, 125), look: P(-1250, -380, 150) }, // close past Burj Al Arab on the sea side
-  { at: 30, pos: P(-350, -1450, 320), look: P(2388, -48, 60) }, // inland to Sheikh Zayed Road
-  { at: 35, pos: P(2950, 750, 340), look: P(7729, 5781, 350) }, // along SZR, Burj Khalifa ahead
-  { at: 40, pos: P(6250, 4250, 290), look: P(7729, 5781, 380) }, // into Downtown
-  { at: 44, pos: P(8060, 4830, 200), look: P(7729, 5781, 410) }, // low over the fountain lake, far enough back to keep the spire in frame
-  { at: 49, pos: P(8800, 5500, 430), look: P(7729, 5781, 400) }, // rising orbit
-  { at: 54, pos: P(8550, 6750, 640), look: P(7729, 5781, 420) }, // ends high, the tower against the night skyline
+  { at: 0, pos: P(8490, 4806, 370), look: P(7739, 5792, 350) }, // the opening view: all of Burj Khalifa, the lake, the mall and Business Bay
+  { at: 5, pos: P(8405, 4965, 320), look: P(7736, 5790, 345) }, // glide in over the Souk
+  { at: 10, pos: P(8160, 5020, 270), look: P(7732, 5786, 335) }, // over the lake as the lamps come on
+  { at: 15, pos: P(7860, 4700, 320), look: P(7729, 5781, 365) }, // round it: the tower lit for the night
+  { at: 20.5, pos: P(7380, 4560, 440), look: P(7729, 5781, 390) }, // the whole height in view
+  { at: 26, pos: P(6100, 4150, 430), look: P(3600, 1800, 120) }, // out of Downtown and down Sheikh Zayed Road
+  { at: 31, pos: P(2950, 750, 340), look: P(-600, -900, 80) },
+  { at: 35, pos: P(-350, -1450, 320), look: P(-1280, -367, 140) }, // to the coast, Burj Al Arab ahead
+  { at: 38.5, pos: P(-1930, 90, 125), look: P(-1250, -380, 150) }, // close past it on the sea side
+  { at: 42, pos: P(-3350, -350, 260), look: P(-4300, -1500, 90) },
+  { at: 46, pos: P(-4900, -2000, 430), look: P(-6900, -2500, 0) }, // over the shore, the Palm to the right
+  { at: 50, pos: P(-5250, -4750, 560), look: P(-5500, -6300, 150) }, // on to the Marina
+  { at: 54, pos: P(-6300, -6700, 430), look: P(-5276, -6442, 180) }, // round Cayan Tower
+  { at: 58, pos: P(-6750, -7800, 390), look: P(-5276, -6442, 190) }, // ends offshore, the Marina towers against the night
 ];
 export const TOUR_SECONDS = TOUR_KEYS[TOUR_KEYS.length - 1].at;
-const TIME_START = 0.5, TIME_END = 1.0; // golden hour -> night
+const TIME_START = 0.38, TIME_END = 1.0; // afternoon -> night, all of it over Downtown
 
 const posCurve = new THREE.CatmullRomCurve3(TOUR_KEYS.map((k) => k.pos), false, 'centripetal');
 const lookCurve = new THREE.CatmullRomCurve3(TOUR_KEYS.map((k) => k.look), false, 'centripetal');
@@ -55,7 +55,7 @@ export function tourPose(seconds, position = new THREE.Vector3(), look = new THR
 }
 
 export function tourTime(seconds) {
-  const k = Math.min(1, Math.max(0, (seconds / TOUR_SECONDS - 0.04) / 0.84));
+  const k = Math.min(1, Math.max(0, (seconds - 1) / 17));
   return TIME_START + (TIME_END - TIME_START) * k * k * (3 - 2 * k);
 }
 

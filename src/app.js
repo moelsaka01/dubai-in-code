@@ -13,12 +13,12 @@ import { loadFacades } from './world/facades.js';
 import { createLightField } from './world/lightField.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createClouds } from './world/clouds.js';
-import { loadDowntown, HOLE, inHole, nearHole } from './world/downtown.js';
+import { loadDowntown, HOLE, lowest, nearHole } from './world/downtown.js';
 import { createFountain } from './world/fountain.js';
 import { createLandmarks } from './landmarks/index.js';
 import { openCity } from './data/loader.js';
 import { createControls } from './camera/controls.js';
-import { createTour } from './camera/tour.js';
+import { createTour, tourPose, tourTime } from './camera/tour.js';
 import { createUI } from './ui/ui.js';
 import { createPerf } from './ui/perf.js';
 import { parseParams } from './ui/params.js';
@@ -52,6 +52,7 @@ const QUALITY = {
 };
 const BARE_AFTER = 3; // slow windows in a row at the smallest scale before Low drops the post pipeline
 const FOV = 50;
+const FOV_UPRIGHT = 58; // taller than wide (a phone): room for the title above the spire and the controls below the lake
 // Palms and trees are drawn into the sun shadow map only while its box is narrower than this (half-width, m).
 const TREE_SHADOW_HALF = 1100;
 // Lives in src/world/props.js (FAR, metres from the edge of a 2 km cell): palms 1900, trees 1900, cars 1000, boats 6000.
@@ -80,6 +81,18 @@ const GOVERNOR = {
   climbWaitMax: 120000,
   lockMs: 30000,       // after an undone trial, no reductions for this long; doubles up to lockMax
   lockMax: 600000,
+  // The start. The first size is measured, not guessed: a few hidden frames of the opening view at two sizes give the
+  // cost that follows the pixels and the cost that does not, and from those the size that fits a frame.
+  startMs: 17,         // aim for this long a frame when drawn and waited for; in the loop the next frame overlaps it a little
+  startScale: 0.6,     // never start smaller than this,
+  startPixels: 210000, // or with fewer pixels than this: a phone's picture is small already
+  startSizes: [1, 0.6],
+  startFrames: 4,      // per size; one of every four redraws the shadows
+  earlyMs: 12000,      // just after loading the readings are noisy: judge sooner, and lock only briefly if a trial fails
+  earlyWindowMs: 450,
+  earlyLockMs: 4000,
+  earlyGain: 0.8,      // and only try a smaller size that should bring the frame below this fraction
+  graceMs: 400,        // the very first frames still upload things: not counted
 };
 
 export function createApp(canvas) {
@@ -109,22 +122,25 @@ export function createApp(canvas) {
   // ---- quality + resize ----
   let level = 'high';
   let bare = false, bareCount = 0; // Low on a device too slow for the post pipeline: straight to the canvas
-  const res = { enabled: true, scale: 1, sum: 0, n: 0, skip: 0, fast: 0, hold: 0, climbWait: GOVERNOR.climbWaitMs, lock: 0, lockWait: GOVERNOR.lockMs, trial: null };
+  const res = { enabled: true, scale: 1, sum: 0, n: 0, skip: 0, fast: 0, hold: 0, climbWait: GOVERNOR.climbWaitMs, lock: 0, lockWait: GOVERNOR.lockMs, trial: null, early: 0, start: null };
   function resize() {
     const w = window.innerWidth, h = window.innerHeight;
     const dpr = Math.min(window.devicePixelRatio || 1, QUALITY[level].dpr) * res.scale;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
+    camera.fov = w < h ? FOV_UPRIGHT : FOV;
     camera.updateProjectionMatrix();
     post.setSize(w, h, dpr);
-    env.uniforms.uPixelScale.value = (h * dpr) / (2 * Math.tan((FOV * Math.PI) / 360));
+    env.uniforms.uPixelScale.value = (h * dpr) / (2 * Math.tan((camera.fov * Math.PI) / 360));
   }
   function setQuality(next) {
     if (!QUALITY[next]) return;
+    if (next !== level) res.start = null; // measured for the other level
     level = next;
     bare = false;
     bareCount = 0;
+    if (downtown) downtown.setLevel(level);
     ui.setQuality(level);
     resize();
   }
@@ -133,38 +149,72 @@ export function createApp(canvas) {
     if (!res.enabled || ms > GOVERNOR.hitchMs) return; // a hitch (tab switch, tile upload) is not a slow frame
     res.hold -= ms;
     res.lock -= ms;
+    res.early -= ms;
     if (res.skip > 0) { res.skip -= ms; return; } // let a resize settle before judging it
     res.sum += ms;
     res.n++;
-    if (res.sum < GOVERNOR.windowMs) return;
-    const avg = res.sum / res.n;
+    if (res.sum < (res.early > 0 ? GOVERNOR.earlyWindowMs : GOVERNOR.windowMs)) return;
+    const avg = res.sum / res.n, span = res.sum;
     res.sum = res.n = 0;
     const set = (scale) => { res.scale = scale; res.skip = GOVERNOR.settleMs; resize(); };
     if (res.trial) {
       const helped = avg < res.trial.before * GOVERNOR.trialGain;
       if (!helped) {
-        res.lock = res.lockWait;
-        res.lockWait = Math.min(GOVERNOR.lockMax, res.lockWait * 2);
+        if (res.early > 0) res.lock = GOVERNOR.earlyLockMs;
+        else {
+          res.lock = res.lockWait;
+          res.lockWait = Math.min(GOVERNOR.lockMax, res.lockWait * 2);
+        }
         set(res.trial.from);
       }
       res.trial = null;
       return;
     }
-    res.fast = avg < GOVERNOR.fastMs ? res.fast + GOVERNOR.windowMs : 0;
+    res.fast = avg < GOVERNOR.fastMs ? res.fast + span : 0;
     if (level === 'low' && !bare && avg > GOVERNOR.slowMs && res.scale <= GOVERNOR.minScale + 1e-3) {
       if (++bareCount >= BARE_AFTER) bare = true;
     } else bareCount = 0;
-    if (avg > GOVERNOR.slowMs && res.scale > GOVERNOR.minScale && res.lock <= 0) {
+    // If the opening measurement says a smaller size cannot save enough, do not try: the picture would only change twice.
+    const next = Math.max(GOVERNOR.minScale, res.scale * GOVERNOR.stepDown);
+    const useful = !res.start || res.start.perPixel * (res.scale ** 2 - next ** 2) > avg * (1 - (res.early > 0 ? GOVERNOR.earlyGain : GOVERNOR.trialGain));
+    if (avg > GOVERNOR.slowMs && res.scale > GOVERNOR.minScale && res.lock <= 0 && useful) {
       res.trial = { before: avg, from: res.scale };
       res.fast = 0;
       res.hold = res.climbWait;
       res.climbWait = Math.min(GOVERNOR.climbWaitMax, res.climbWait * GOVERNOR.climbWaitGrow); // each retreat waits longer before climbing again
-      set(Math.max(GOVERNOR.minScale, res.scale * GOVERNOR.stepDown));
+      set(next);
     } else if (res.fast >= GOVERNOR.climbAfterMs && res.hold <= 0 && res.scale < 1) {
       res.fast = 0;
       res.hold = GOVERNOR.climbHoldMs;
       set(Math.min(1, res.scale * GOVERNOR.stepUp));
     }
+  }
+
+  /** Pick the render size to open with, from hidden frames of the opening view. Runs once, before the city is shown. */
+  function chooseStart() {
+    const gl = renderer.getContext(), pixel = new Uint8Array(4);
+    const cost = GOVERNOR.startSizes.map((scale) => {
+      res.scale = scale;
+      resize();
+      let t0 = 0;
+      for (let i = 0; i <= GOVERNOR.startFrames; i++) {
+        frame(performance.now());
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel); // waits until the frame is really drawn
+        if (i === 0) t0 = performance.now(); // the first frame at a new size also makes its buffers
+      }
+      return (performance.now() - t0) / GOVERNOR.startFrames;
+    });
+    const [a, b] = GOVERNOR.startSizes, perPixel = (cost[0] - cost[1]) / (a * a - b * b), fixed = cost[0] - perPixel * a * a;
+    const fits = perPixel > 0.5 ? Math.sqrt(Math.max(0, GOVERNOR.startMs - fixed) / perPixel) : 1; // pixels cost next to nothing: full size
+    res.scale = 1;
+    resize();
+    const least = Math.max(GOVERNOR.startScale, Math.sqrt(GOVERNOR.startPixels / (canvas.width * canvas.height)));
+    res.scale = fits > 0.94 ? 1 : Math.min(1, Math.max(least, fits));
+    res.start = perPixel > 0.5 ? { cost, fixed, perPixel } : null;
+    res.skip = GOVERNOR.graceMs;
+    res.early = GOVERNOR.earlyMs;
+    res.sum = res.n = 0;
+    resize();
   }
 
   // ---- camera: tour and free controls ----
@@ -185,7 +235,8 @@ export function createApp(canvas) {
   camera.lookAt(tour.first.look);
 
   // Phones and tablets (coarse pointer or a narrow screen) start in Low; ?q overrides. Reduced motion: no automatic tour.
-  const small = window.matchMedia('(pointer: coarse)').matches || Math.min(window.innerWidth, window.innerHeight) < 600;
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const small = touch || Math.min(window.innerWidth, window.innerHeight) < 600;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let autoTour = params.tour && !reducedMotion; // play once when the city has loaded, unless the user has already taken over
   function startTour() {
@@ -218,6 +269,7 @@ export function createApp(canvas) {
       controls.flyTo(view.position, view.target);
     },
   });
+  env.setTime(tourTime(0)); // before the tour, and without it, the site opens on the tour's first frame
   ui.setTime(env.t);
   const perf = params.perf
     ? createPerf(() => app.stats(), () => res, () => level)
@@ -243,10 +295,13 @@ export function createApp(canvas) {
     stopTour();
     controls.cancelFlight();
   };
-  canvas.addEventListener('pointerdown', takeOver);
+  canvas.addEventListener('pointerdown', takeOver, { capture: true }); // before the orbit controls see it: the same drag that stops the tour also turns the view
   canvas.addEventListener('wheel', takeOver, { passive: true });
   window.addEventListener('keydown', takeOver);
-  window.addEventListener('resize', resize);
+  window.addEventListener('resize', () => {
+    res.start = null; // measured for the other window size
+    resize();
+  });
   resize();
 
   // ---- loop ----
@@ -265,6 +320,7 @@ export function createApp(canvas) {
     const usePost = q.post && !bare;
     // With Downtown in front, the generic city is background: give its share of the frame to what is near.
     const inTown = downtown && camera.position.y < 700 && nearHole(camera.position.x, camera.position.z, 700);
+    let heavy = false; // one costly refresh a frame at most
     sky.update(camera);
     // Crisp shadows near the camera. Its own pass over buildings, landmarks, bridge decks and trees.
     if (loaded && usePost) {
@@ -275,10 +331,10 @@ export function createApp(canvas) {
       const hide = [sky.object, water.object, land.object, roads.object, traffic.object, buildings.beacons.object, fountain.object];
       if (!trees) hide.push(props.object);
       if (downtown) hide.push(downtown.object);
-      sunShadow.update(scene, camera, hide, buildings, downtown ? [roads.casters, downtown.casters] : [roads.casters], inTown ? q.shadowEvery * 3 : q.shadowEvery);
+      heavy = sunShadow.update(scene, camera, hide, buildings, downtown ? [roads.casters, downtown.casters] : [roads.casters], inTown ? q.shadowEvery * 3 : q.shadowEvery);
     }
     else env.uniforms.uSunOn.value = 0;
-    if (downtown && loaded) downtown.update(scene, camera, buildings, [water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object]);
+    if (downtown && loaded) downtown.update(scene, camera, buildings, [water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object], heavy);
     buildings.update(camera, inTown ? q.lodFar * 0.4 : q.lodFar, inTown ? 0 : q.plantFar);
     props.object.visible = q.props > 0;
     if (q.props > 0) props.update(camera, inTown ? q.props * 0.4 : q.props);
@@ -301,11 +357,11 @@ export function createApp(canvas) {
   const ready = (async () => {
     const facades = loadFacades(renderer, env); // in parallel with the city; awaited before the first full frame
     facades.catch(() => {});
-    // The modelled Downtown: High only (it is 1.6 M triangles). If it cannot load, the generic city stays whole.
-    const modelled = level === 'high' ? loadDowntown(renderer, env).catch((err) => { console.error('[downtown]', err); return null; }) : null;
+    // The modelled Downtown: High gets every slab and fin, Low the painted copy. If it cannot load, the generic city stays whole.
+    const modelled = params.downtown === false ? null : loadDowntown(renderer, env, level).catch((err) => { console.error('[downtown]', err); return null; });
     if (modelled) {
       env.uniforms.uHole.value.set(...HOLE);
-      controls.street = inHole;
+      controls.floor = lowest;
     }
     const city = await openCity();
     landmarks = createLandmarks(env, city.landmarks, buildings.beacons);
@@ -329,15 +385,15 @@ export function createApp(canvas) {
     const count = city.manifest.counts.buildings.toLocaleString('en-US');
     ui.setStatus(result.failed
       ? `${result.failed} of ${result.total} data files failed to load. See the console.`
-      : `${count} buildings from OpenStreetMap. Drag to orbit, scroll to zoom, WASD to fly.`);
+      : `${count} buildings from OpenStreetMap${touch ? '.\nDrag to orbit, pinch to zoom, two fingers to move.' : '. Drag to orbit, scroll to zoom, WASD to fly.'}`);
     await facades;
     const model = await modelled;
     if (modelled && !model) {
       env.uniforms.uHole.value.set(1e9, 1e9, -1e9, -1e9);
-      controls.street = null;
+      controls.floor = null;
     }
     if (model) {
-      model.carve(buildings.object.children, landmarks.object.children[0]); // the first landmark is the Burj
+      model.carve(buildings.object.children, landmarks.object.children[0], buildings.beacons); // the first landmark is the Burj
       fountain.object.visible = false;
       scene.add(model.object, model.casters);
       model.casters.visible = true;
@@ -355,6 +411,27 @@ export function createApp(canvas) {
       downtown = model;
     }
     loaded = true;
+    const governed = res.enabled;
+    res.enabled = false;
+    // Hidden night frames, one from the opening pose and one from close in (the next frame redraws the canvas before
+    // anything is shown): the street lamps, the fountain and the nearer trees build their shaders and upload their
+    // models here, behind the loading screen, not as hitches during the tour.
+    const opening = { t: env.t, position: camera.position.clone(), quaternion: camera.quaternion.clone(), target: controls.target.clone() };
+    env.setTime(1);
+    frame(performance.now());
+    if (downtown) {
+      const close = tourPose(9);
+      camera.position.copy(close.position);
+      controls.target.copy(close.look);
+      camera.lookAt(close.look);
+      frame(performance.now());
+      camera.position.copy(opening.position);
+      controls.target.copy(opening.target);
+      camera.quaternion.copy(opening.quaternion);
+    }
+    env.setTime(opening.t);
+    if (governed) chooseStart();
+    res.enabled = governed;
     last = performance.now();
     tourPending = true; // the tour starts at the end of the first frame that has the city in it
     return result;

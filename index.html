@@ -3,8 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="A 3D model of Dubai generated from OpenStreetMap data and code." />
+    <meta name="description" content="A 3D model of Dubai in the browser: Downtown modelled in Blender, the rest generated from OpenStreetMap." />
     <title>Dubai in Code</title>
+    <link rel="canonical" href="https://moelsaka01.github.io/dubai-in-code/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Dubai in Code" />
+    <meta property="og:title" content="Dubai in Code" />
+    <meta property="og:description" content="A 3D model of Dubai in the browser: Downtown modelled in Blender, the rest generated from OpenStreetMap. Drag from noon to night." />
+    <meta property="og:url" content="https://moelsaka01.github.io/dubai-in-code/" />
+    <meta property="og:image" content="https://moelsaka01.github.io/dubai-in-code/og.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Burj Khalifa and Downtown Dubai at dusk, drawn live in the browser" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Dubai in Code" />
+    <meta name="twitter:description" content="A 3D model of Dubai in the browser: Downtown modelled in Blender, the rest generated from OpenStreetMap. Drag from noon to night." />
+    <meta name="twitter:image" content="https://moelsaka01.github.io/dubai-in-code/og.jpg" />
+    <meta name="twitter:image:alt" content="Burj Khalifa and Downtown Dubai at dusk, drawn live in the browser" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -16,26 +32,28 @@
       <div id="loading" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><div id="loading-bar"></div></div>
     </header>
 
-    <nav id="chips" aria-label="Jump to a landmark">
-      <button type="button" data-landmark="burjKhalifa">Burj Khalifa</button>
-      <button type="button" data-landmark="burjAlArab">Burj Al Arab</button>
-      <button type="button" data-landmark="ainDubai">Ain Dubai</button>
-      <button type="button" data-landmark="cayan">Cayan Tower</button>
-      <button type="button" data-landmark="museumFuture">Museum of the Future</button>
-    </nav>
+    <div id="dock">
+      <nav id="chips" aria-label="Jump to a landmark">
+        <button type="button" data-landmark="burjKhalifa">Burj Khalifa</button>
+        <button type="button" data-landmark="burjAlArab">Burj Al Arab</button>
+        <button type="button" data-landmark="ainDubai">Ain Dubai</button>
+        <button type="button" data-landmark="cayan">Cayan Tower</button>
+        <button type="button" data-landmark="museumFuture">Museum of the Future</button>
+      </nav>
 
-    <section id="panel" aria-label="Controls">
-      <label id="time-label" for="time">
-        <span>Noon</span>
-        <input id="time" type="range" min="0" max="1" step="0.001" value="0.5" aria-label="Time of day, noon to night" />
-        <span>Night</span>
-      </label>
-      <button type="button" id="tour">Play tour</button>
-      <div id="quality" role="group" aria-label="Quality">
-        <button type="button" data-quality="low">Low</button>
-        <button type="button" data-quality="high" aria-pressed="true">High</button>
-      </div>
-    </section>
+      <section id="panel" aria-label="Controls">
+        <label id="time-label" for="time">
+          <span>Noon</span>
+          <input id="time" type="range" min="0" max="1" step="0.001" value="0.5" aria-label="Time of day, noon to night" />
+          <span>Night</span>
+        </label>
+        <button type="button" id="tour">Play tour</button>
+        <div id="quality" role="group" aria-label="Quality">
+          <button type="button" data-quality="low">Low</button>
+          <button type="button" data-quality="high" aria-pressed="true">High</button>
+        </div>
+      </section>
+    </div>
 
     <footer id="credit">
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>

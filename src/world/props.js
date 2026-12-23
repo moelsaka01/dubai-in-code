@@ -98,7 +98,7 @@ export function createProps(env) {
     body: /* glsl */ `
       float leaf = step(0.5, vUv.x);
       float tone = hash21(floor(vOrigin.xz * 0.5));
-      vec3 green = mix(vec3(0.07, 0.15, 0.04), vec3(0.17, 0.27, 0.08), tone);
+      vec3 green = mix(vec3(0.060, 0.085, 0.035), vec3(0.135, 0.155, 0.070), tone); // dusty: palms by a road here are grey-green
       green *= 0.75 + 0.5 * smoothstep(0.0, 9.0, vLocal.y);       // lighter where it catches the sky
       albedo = mix(vec3(0.22, 0.18, 0.13), green, leaf);
     `,

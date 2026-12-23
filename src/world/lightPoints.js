@@ -87,6 +87,17 @@ export function createLightPoints(env, { capacity, size, power, blink = 0, maxPx
       attribute.needsUpdate = lampAttribute.needsUpdate = true;
       geometry.setDrawRange(0, count);
     },
+    /** Drop the lights for which test(x, y, z) is false. */
+    filter(test) {
+      let n = 0;
+      for (let i = 0; i < count; i++) {
+        if (!test(array[i * 3], array[i * 3 + 1], array[i * 3 + 2])) continue;
+        array.copyWithin(n * 3, i * 3, i * 3 + 3); lamp.copyWithin(n * 4, i * 4, i * 4 + 4); n++;
+      }
+      count = n;
+      attribute.needsUpdate = lampAttribute.needsUpdate = true;
+      geometry.setDrawRange(0, count);
+    },
     update() {
       points.visible = count > 0 && env.night > 0.02;
     },

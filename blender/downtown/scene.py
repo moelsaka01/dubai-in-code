@@ -3,7 +3,8 @@
     blender -b --factory-startup -P blender/downtown/scene.py -- <plan.json> <dir with model.npz> [day|night|look] [samples] [flat px]
 
 day and night bake soft shadows and bounced light: 2 x 2 samples on every quad of the model, one top-down map for the
-ground and the big roofs, and one sample above each palm, car and person. look renders a small preview instead."""
+ground and the big roofs, and one sample above each palm, car and person. look renders a small preview instead.
+A sixth argument, the folder of an earlier bake, keeps its light for every wall that has not changed and bakes the rest."""
 import bpy, sys, os, json, math, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -13,9 +14,9 @@ from shapes import ALB, ID, GLASS, LIT, MATS
 a = sys.argv[sys.argv.index('--') + 1:]
 plan = json.load(open(a[0])); out = a[1]; mode = a[2] if len(a) > 2 else 'day'; spp = int(a[3]) if len(a) > 3 else 32; px = int(a[4]) if len(a) > 4 else 4096
 night = mode == 'night' or (mode == 'look' and 'night' in a); t0 = time.time(); log = lambda *m: print('##', *m, round(time.time() - t0), 's', flush=True)
-import model; main, flat, MESH, I, lights, jets = model.load(out); x0, y0, x1, y1 = plan['region']; main, flat = model.split(main, flat, plan['region']); log('geometry', len(main[0]), len(flat[0]))
+import model; main, flat, MESH, I, lights, jets, *_ = model.load(out); x0, y0, x1, y1 = plan['region']; main, flat = model.split(main, flat, plan["region"]); main = main[:3]; every = main; log('geometry', len(main[0]), len(flat[0]))
 bpy.ops.wm.read_factory_settings(use_empty=True)
-sc = bpy.context.scene; sc.render.engine = 'CYCLES'; cy = sc.cycles; cy.device = 'CPU'; sc.render.threads_mode = 'FIXED'; sc.render.threads = 7
+sc = bpy.context.scene; sc.render.engine = 'CYCLES'; cy = sc.cycles; cy.device = 'CPU'; sc.render.threads_mode = 'FIXED'; sc.render.threads = 6
 
 def colours(M, S):
     c = ALB[M].copy(); e = np.zeros((len(M), 3), np.float32); g = np.isin(M, GLASS)
@@ -46,12 +47,21 @@ def atlas(n, w=2048):
     h = 2 * math.ceil(n / (w // 2)); i = np.arange(n); u, v = (i % (w // 2)) * 2, (i // (w // 2)) * 2
     return np.stack([np.stack([(u + a * 2) / w, (v + b * 2) / h], -1) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))], 1), w, h
 
+before = a[5] if mode in ('day', 'night') and len(a) > 5 else None
+if before:
+    key = lambda m: np.ascontiguousarray(np.column_stack([np.round(m[0].reshape(-1, 12) * 100), m[1], m[2]]).astype(np.int32)).view('V56').ravel()
+    om, of, *_ = model.load(before); om, _ = model.split(om, of, plan['region']); ko, kn = key(om), key(main); _, u = np.unique(np.r_[ko, kn], return_inverse=True); first = np.full(u.max() + 1, -1); first[u[:len(ko)]] = np.arange(len(ko)); was = first[u[len(ko):]]
+    # walls beside a piece that came or went stand in different light now: bake those again too (20 m cells, and their neighbours)
+    cell = lambda P: np.floor(P.reshape(len(P), 4, 3).mean(1) / 20).astype(int) @ np.array([1, 10000, 100000000]); moved = np.r_[cell(om[0][~np.isin(ko, kn)]), cell(main[0][was < 0])]
+    if len(moved): moved = np.unique(np.unique(moved)[:, None] + np.array([i + j * 10000 + k * 100000000 for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)])); was[np.isin(cell(main[0]), moved)] = -1
+    main = [m[was < 0] for m in every]; log('to bake', len(main[0]))
 uvM, wM, hM = atlas(len(main[0])); W = px; H = round(px * (y1 - y0) / (x1 - x0)); uvF = (flat[0][:, :, :2] - (x0, y0)) / (x1 - x0, y1 - y0)
 probes = [(n, k, p) for n in MESH for k, p in enumerate(I[n])]; top = dict(palmAFar=0, palmBFar=0, palmA=9.4, palmB=7.6, treeA=6.2, treeB=6.2, car0=1.7, car1=2, car2=1.8, man=2, robe=2, abaya=2, child=1.4, streetlamp=8, lantern=3.2, bench=1, bollard=1, cafe=3.2)
 pp = np.array([(p[0], p[1], p[2] + top[n] * p[4]) for n, k, p in probes], np.float32); pq = np.stack([pp + np.array(d, np.float32) * .03 for d in ((-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0))], 1); uvP, wP, hP = atlas(len(pq), 256)
 imgs = dict(main=image('main', wM, hM), flat=image('flat', W, H), probe=image('probe', wP, hP))
 obj = dict(main=mesh('Downtown', *main, material('town', imgs['main']), uvM), flat=mesh('Ground and roofs', *flat, material('ground', imgs['flat']), uvF), probe=mesh('Probes', pq, np.full(len(pq), ID['white']), np.zeros(len(pq), int), material('probes', imgs['probe']), uvP))
 prop = material('props')
+if before: mesh('Unchanged', *[m[was >= 0] for m in every], prop)
 for n, (P, M, S) in MESH.items():
     if not I[n]: continue  # far copies are for the browser
     base = mesh(n, P, M, S, prop)
@@ -90,6 +100,15 @@ if mode == 'look':
 if mode == 'day': bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, 'downtown.blend'), compress=True); log('saved')
 sc.render.bake.use_pass_color = False; sc.render.bake.margin = 0
 for k, o in obj.items():
+    if before and k != 'main' and os.path.exists(os.path.join(before, f'{k}_{mode}.npy')): import shutil; shutil.copy(os.path.join(before, f'{k}_{mode}.npy'), out); continue
     for x in bpy.context.selected_objects: x.select_set(False)
-    o.select_set(True); bpy.context.view_layer.objects.active = o; cy.samples = {'probe': spp * 2, 'flat': 20 if night else 16}.get(k, spp)
-    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, target='IMAGE_TEXTURES', margin=2 if k == 'flat' else 0, use_clear=True); i = imgs[k]; v = np.empty(len(i.pixels), np.float32); i.pixels.foreach_get(v); v = v.reshape(i.size[1], i.size[0], -1)[:, :, :3]; np.save(os.path.join(out, f'{k}_{mode}.npy'), v.astype(np.float16)); log('baked', k, v.shape, v.mean(), v.max())
+    o.select_set(True); bpy.context.view_layer.objects.active = o; cy.samples = {'probe': spp * 2, 'flat': 36 if night else 20}.get(k, spp)
+    bpy.ops.object.bake(type='DIFFUSE', pass_filter={'DIRECT', 'INDIRECT'}, target='IMAGE_TEXTURES', margin=2 if k == 'flat' else 0, use_clear=True); i = imgs[k]; v = np.empty(len(i.pixels), np.float32); i.pixels.foreach_get(v); v = v.reshape(i.size[1], i.size[0], -1)[:, :, :3]
+    if before and k == 'main':  # lay the new samples and the old ones on one sheet
+        _, w, h = atlas(len(every[0])); full = np.zeros((h, w, 3), np.float32); old = np.load(os.path.join(before, f'main_{mode}.npy')); at = lambda i: ((i % 1024) * 2, (i // 1024) * 2)
+        for to, src, fr in ((np.nonzero(was < 0)[0], v, np.arange(len(main[0]))), (np.nonzero(was >= 0)[0], old, was[was >= 0])):
+            (x, y), (p, q) = at(to), at(fr)
+            for c in (0, 1):
+                for d in (0, 1): full[y + d, x + c] = src[q + d, p + c]
+        v = full
+    np.save(os.path.join(out, f'{k}_{mode}.npy'), v.astype(np.float16)); log('baked', k, v.shape, v.mean(), v.max())

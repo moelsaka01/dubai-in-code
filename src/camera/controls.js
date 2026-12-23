@@ -3,7 +3,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const EYE_Y = 3.3; // eye level on the pavement, where the ground is modelled down to the kerbs
 const LIMIT = 14000; // the target stays inside the built area
 const MIN_CAMERA_Y = 8;
 const KEYS = {
@@ -82,12 +81,10 @@ export function createControls(camera, dom) {
         t.z = cz;
       }
       t.y = Math.min(900, Math.max(0, t.y));
-      const street = this.street && this.street(camera.position.x, camera.position.z);
-      orbit.maxPolarAngle = Math.PI * (street ? 0.66 : 0.495); // on the street you can look up
       orbit.update();
-      const floor = street ? EYE_Y : MIN_CAMERA_Y;
+      const floor = Math.max(MIN_CAMERA_Y, this.floor ? this.floor(camera.position.x, camera.position.z) : 0);
       if (camera.position.y < floor) camera.position.y = floor;
-      // Eye level needs things an arm's length away; from the air the depth buffer needs the range.
+      // Low over the ground the view needs things an arm's length away; from the air the depth buffer needs the range.
       const near = camera.position.y < 45 ? 0.5 : 5;
       if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); }
     },

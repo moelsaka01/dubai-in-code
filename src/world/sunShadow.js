@@ -49,7 +49,7 @@ export function createSunShadow(renderer, env) {
   const lightSpace = new THREE.Vector3();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
   const fake = { position: focus };
-  let tick = 0;
+  let tick = 0, drawn = '';
 
   return {
     /** Half-width in metres of the box the map covered at its last refresh: small when the camera is low and close. */
@@ -60,14 +60,16 @@ export function createSunShadow(renderer, env) {
      * @param {THREE.Object3D[]} hide everything that must not cast (ground, water, sky, lights)
      * @param {{ update: Function }} buildings so far tiles can drop to tall-only for this pass
      * @param {THREE.Object3D[]} show objects that exist only to cast shadows (bridge decks); visible for this pass alone
-     * @param {number} every redraw the map on every n-th call
+     * @param {number} every redraw the map on every n-th call, and then only if it would come out different
+     * @returns {boolean} whether it was redrawn
      */
     update(scene, camera, hide, buildings, show = [], every = 4) {
       if (env.shadow <= 0) {
         env.uniforms.uSunOn.value = 0;
-        return;
+        drawn = '';
+        return false;
       }
-      if (tick++ % every) return;
+      if (tick++ % every) return false;
 
       // What the viewer is looking at: where the view ray meets the ground, kept within reach.
       camera.getWorldDirection(forward);
@@ -94,6 +96,11 @@ export function createSunShadow(renderer, env) {
       light.position.copy(focus).addScaledVector(toLight, BACK);
       light.updateMatrixWorld();
 
+      // The same box under the same sun as last time: the map is still right.
+      const box = `${light.position.x.toFixed(1)},${light.position.y.toFixed(1)},${light.position.z.toFixed(1)},${half.toFixed(1)},${buildings.tileCount},${hide.length},${show.length}`;
+      if (box === drawn) return false;
+      drawn = box;
+
       buildings.update(fake, 1400, 0); // beyond 1.4 km only towers matter, and no roof plant
       const wasVisible = hide.map((o) => o.visible);
       hide.forEach((o) => { o.visible = false; });
@@ -111,6 +118,7 @@ export function createSunShadow(renderer, env) {
       env.uniforms.uSunMatrix.value.multiplyMatrices(bias, light.projectionMatrix).multiply(light.matrixWorldInverse);
       env.uniforms.uSunTexel.value = texel;
       env.uniforms.uSunOn.value = 1;
+      return true;
     },
   };
 }

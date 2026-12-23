@@ -14,20 +14,30 @@ MATS = [  # name, linear albedo
     ('cloth', (.6, .6, .6)), ('cloth2', (.12, .12, .14)), ('g_base', (.52, .44, .34)), ('g_road', (.085, .085, .09)),
     ('g_kerb', (.55, .53, .49)), ('g_grass', (.085, .15, .04)), ('g_walk', (.46, .36, .26)), ('g_prom', (.60, .53, .43)),
     ('g_coping', (.66, .62, .55)), ('g_marks', (.72, .72, .70)), ('g_water', (.06, .30, .31)), ('g_pool', (.05, .36, .48)),
+    ('bsteel', (.56, .585, .61)), ('bglass', (.10, .13, .16)),
 ]
 ID = {n: i for i, (n, _) in enumerate(MATS)}
 ALB = np.array([c for _, c in MATS], np.float32)
 LIT = 204
-GLASS = [ID[k] for k in ('glassB', 'glassG', 'glassD', 'glassS', 'winO')]
+GLASS = [ID[k] for k in ('glassB', 'glassG', 'glassD', 'glassS', 'winO', 'bglass')]
+# The distant copy of the town: walls become large quads whose floors, piers and balconies the shader paints, so
+# nothing in it is thinner than a pixel. PAINT is on while that copy is built; each kind of wall is one entry of STYLES.
+PAINT, STYLES = [False], []
+def style(glass, frame, band, pier, balc=0., on=2, period=4, kind=0):
+    """Material number of a painted wall: glass and frame colour, share of each floor and bay that is frame, balconies."""
+    k = [ID[glass], ID[frame], round(band * 12) / 12, round(pier * 12) / 12, round(balc * 2) / 2, on, period, kind]; k = [round(v, 3) for v in k]
+    if k not in STYLES: STYLES.append(k)
+    return 64 + STYLES.index(k)
+def grid(floors, bays): return np.minimum(floors, 15) * 16 + np.minimum(bays, 15)  # the seed of a painted quad
 A = np.asarray
 
 
 class Quads:
-    def __init__(self): self.P, self.M, self.S, self.count = [], [], [], 0
+    def __init__(self): self.P, self.M, self.S, self.G, self.count, self.group = [], [], [], [], 0, 0
     def add(self, p, mat, seed=0):
         p = A(p, np.float32).reshape(-1, 4, 3); n = len(p)
         if not n: return
-        self.count += n; self.P.append(p); self.M.append(np.full(n, ID[mat], np.uint8))
+        self.count += n; self.P.append(p); self.M.append(np.full(n, ID[mat] if isinstance(mat, str) else mat, np.uint8)); self.G.append(np.full(n, self.group, np.int16))
         self.S.append(np.broadcast_to(A(seed, np.int64) & 255, (n,)).astype(np.uint8) if np.ndim(seed) == 0 else A(seed).reshape(-1).astype(np.uint8))
     def done(self): return np.concatenate(self.P), np.concatenate(self.M), np.concatenate(self.S)
 
@@ -97,6 +107,10 @@ def facade(q, a, b, z0, z1, rng, fh=3.6, bay=3.6, glass='glassB', frame='stone',
         s, e = cuts(z0, z1, 9); W.box(0, W.L, s, e, 0, pd, 'f', frame); return
     nf, nb = max(1, round(H / fh)), max(1, round(W.L / bay)); fz = z0 + np.arange(nf) * H / nf; bu = np.arange(nb) * W.L / nb; f, w = H / nf, W.L / nb
     Z, U = np.meshgrid(fz, bu, indexing='ij')
+    if PAINT[0]:
+        rooms(rng, nf, nb); balc = balc if balc and W.L > 7 and nf > 3 else None; step = balc[1] + balc[2] if balc else 3
+        a0, a1 = [np.arange(0, n, k) for n, k in ((nf, 4), (nb, step))]; b0, b1 = np.minimum(a0 + 4, nf), np.minimum(a1 + step, nb); Z, U = np.meshgrid(a0, a1, indexing='ij'); Z1, U1 = np.meshgrid(b0, b1, indexing='ij'); e = sd if ends else 0
+        W.box(np.where(U == 0, -e, U * w), np.where(U1 == nb, W.L + e, U1 * w), z0 + Z * f, z0 + Z1 * f, 0, max(sd, pd * .6 if pier else 0), 'f', style(glass, frame, sp / f if sp < f * .7 else 0, pier / w / every, balc[0] if balc else 0, *(balc[1:] and (balc[1], step) if balc else (0, 1))), grid(Z1 - Z, U1 - U)); return
     W.box(U, U + w, Z + (sp if sp < f * .7 else 0), Z + f, 0, 0, 'f', glass, rooms(rng, nf, nb))
     if sp:
         s, e = cuts(-sd if ends else 0, W.L + (sd if ends else 0), 7.5); Z2, S2 = np.meshgrid(fz, s, indexing='ij'); E2 = np.broadcast_to(e, Z2.shape)
@@ -122,6 +136,13 @@ def sculpt(q, fn, z0, z1, rng, fh=3.7, glass='glassB', band='white', bal=lambda 
     """A tower whose outline changes with height: fn(z) -> (n,2) loop. Slabs project by bal(z, angle, i)."""
     nf = max(1, round((z1 - z0) / fh)); zs = np.linspace(z0, z1, nf + 1); R = [A(fn(z), float) for z in zs]; n = len(R[0]); seed = rooms(rng, nf, n, 2)
     Z = lambda p, z: np.column_stack([p, np.full(len(p), z)]); nx = lambda p: np.roll(p, -1, 0)
+    if PAINT[0]:
+        j = np.arange(0, n, 2 if n >= 40 else 1); nb = 2 if n >= 40 else 1; w = float(np.median(np.hypot(*(nx(R[0]) - R[0]).T)))
+        lv = sorted({*range(0, nf, 4), nf}); D = [np.broadcast_to(bal(zs[k], np.arctan2(*(R[k] - R[k].mean(0)).T[::-1]), np.arange(n)), (n,)) for k in lv]
+        O = [Z((R[k] + normals(R[k]) * np.minimum(d, 1.6)[:, None] * .8)[j], zs[k]) for k, d in zip(lv, D)]; avg = float(np.mean(D)); m = style(glass, band, th / fh, (fin[3] * 1.6 / w / fin[1]) if fin else .03, avg if rail else 0, 1, 1, 1)
+        for k in range(len(lv) - 1): a, b = O[k], O[k + 1]; ok = np.hypot(*(nx(a) - a).T[:2]) > .05; q.add(np.stack([a, nx(a), nx(b), b], 1)[ok], m, int(grid(lv[k + 1] - lv[k], nb)))
+        return R[-1]
+    q.add(np.stack([Z(R[-1], z1 - th / 2), nx(Z(R[-1], z1 - th / 2)), nx(Z(R[-1], z1)), Z(R[-1], z1)], 1), band)  # closes the last half slab
     for k in range(nf):
         a, b = R[k], R[k + 1]; z, zt = zs[k], zs[k + 1]
         keep = np.hypot(*(nx(a) - a).T) > .05
@@ -152,8 +173,8 @@ def plant(q, rng, cells, z, share, mat='conc'):
     for c in cells:
         if len(c) != 8 or rng.random() > share: continue
         x, y = (c[0] + c[4]) / 2, (c[1] + c[5]) / 2; s = c[2] - c[0]; w, l, h = rng.uniform(.4, .8) * s, rng.uniform(.35, .7) * s, rng.uniform(1, 2.4)
-        block(q, x, y, w, l, 0, z + .25, z + .25 + h, mat)
-        if rng.random() < .5: disc(q, x, y, min(w, l) * .36, z + .3 + h, 'metal', 8)
+        block(q, x, y, w, l, 0, z, z + h, mat)  # down to the roof itself
+        if rng.random() < .5: disc(q, x, y, min(w, l) * .36, z + .05 + h, 'metal', 8)
 
 def dome(q, x, y, r, z, h, mat='skylight', n=24, m=5, rib='white'):
     R = [[(*p, z + h * math.sin(math.pi / 2 * k / m)) for p in circle(x, y, max(.05, r * math.cos(math.pi / 2 * k / m)), n)] for k in range(m + 1)]
@@ -194,80 +215,62 @@ def tube(q, pts, r, mat, n=5, seed=0):
         R.append([c + rr * (math.cos(2 * math.pi * k / n) * u + math.sin(2 * math.pi * k / n) * v) for k in range(n)])
     loft(q, R, mat, seed)
 
-def palm(seed, h=8.5, nfr=24, segs=4):
-    """segs=2 is the far copy: half the fronds, twice as wide."""
-    q, r = Quads(), random.Random(seed); lean = r.uniform(.2, .7)
-    tube(q, [(lean * (k / 4) ** 2, 0, h * k / 4) for k in range(5)], [.27, .2, .18, .18, .24], 'trunk', 6) if segs == 4 else tube(q, [(0, 0, 0), (lean, 0, h)], [.24, .2], 'trunk', 4)
+def palm(seed, h=8.5, nfr=28, segs=3):
+    """A date palm. Each frond is a folded strip that carries the drawn leaf; segs=2 is the far copy with fewer fronds."""
+    q, r = Quads(), random.Random(seed); lean = r.uniform(.15, .6); far = segs == 2; nfr = nfr // 2 if far else nfr
+    if far: tube(q, [(0, 0, 0), (lean, 0, h)], [.24, .2], 'trunk', 4)
+    else: tube(q, [(lean * (k / 5) ** 2, 0, h * k / 5) for k in range(6)], [.30, .22, .19, .18, .20, .30], 'trunk', 7)
     for i in range(nfr):
-        a = 2.399 * i + r.uniform(-.2, .2); up = 1.2 - 1.75 * i / nfr; L = r.uniform(2.9, 3.6); p = A((lean, 0, h)); d0 = up; pts = [p]
-        for k in range(4): e = d0 - .42 * k * (1.15 - .15 * k / 4); p = p + A((math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e))) * L / 4; pts.append(p)
-        s = A((-math.sin(a), math.cos(a), 0)); wd = [.10, .50, .58, .42, .06]
-        if segs == 2:
-            if i % 2: continue
-            for sg in (1, -1):
-                for k in (0, 2): o = lambda j, w: pts[j] + s * sg * w - A((0, 0, .34)) * w; q.add([[pts[k], o(k, .85 if k else .1), o(k + 2, .1 if k else .85), pts[k + 2]]], 'frond', k)
-            continue
+        a = 2.399 * i + r.uniform(-.2, .2); up = 1.30 - 1.95 * i / nfr; L = r.uniform(3.1, 3.9); p = A((lean, 0, h - .1)); pts = [p]; wide = .92 if far else .72
+        for k in range(segs): e = up - (1.45 if up > 0 else 1.0) * ((k + .5) / segs) ** 1.15; p = p + A((math.cos(a) * math.cos(e), math.sin(a) * math.cos(e), math.sin(e))) * L / segs; pts.append(p)
+        s = A((-math.sin(a), math.cos(a), 0)); fold = .30 + .25 * r.random()
         for sg in (1, -1):
-            for k in range(4):
-                o = lambda j: pts[j] + s * sg * wd[j] - A((0, 0, .34)) * wd[j]
-                q.add([[pts[k], o(k), o(k + 1), pts[k + 1]]], 'frond', k)
+            for k in range(segs):
+                o = lambda j: pts[j] + s * sg * wide - A((0, 0, fold)) * wide; q.add([[pts[k], o(k), o(k + 1), pts[k + 1]]], 'frond', k + (8 if sg > 0 else 0) + (16 if far else 0))
     return q.done()
 
-def tree(seed):
-    """A street tree: trunk, limbs, and a crown of leaf cards. The shader cuts each card into leaves."""
-    q, r = Quads(), random.Random(seed); tube(q, [(0, 0, 0), (.08, 0, 1.2), (0, .08, 2.3)], [.17, .13, .10], 'trunk', 6)
-    lobes = [(r.uniform(-1.1, 1.1), r.uniform(-1.1, 1.1), r.uniform(3.0, 4.6), r.uniform(1.0, 1.5)) for _ in range(5)]
-    for x, y, z, _ in lobes: tube(q, [(0, .08, 2.2), (x * .5, y * .5, z - .7), (x, y, z)], [.08, .05, .02], 'trunk', 4)
+def tree(seed, far=False):
+    """A broad street tree: trunk, limbs and a domed crown of cards that carry sprays of scanned leaves."""
+    q, r = Quads(), random.Random(seed); tube(q, [(0, 0, 0), (.08, 0, 1.2), (0, .08, 2.3)], [.17, .13, .10], 'trunk', 4 if far else 6)
+    lobes = [(1.45 * math.cos(a) * r.uniform(.8, 1.1), 1.45 * math.sin(a) * r.uniform(.8, 1.1), r.uniform(3.5, 4.1), r.uniform(1.15, 1.4)) for a in (.2, 1.5, 2.7, 4.0, 5.2)] + [(r.uniform(-.3, .3), r.uniform(-.3, .3), 4.7, 1.45)]
+    if not far:
+        for x, y, z, _ in lobes: tube(q, [(0, .08, 2.2), (x * .5, y * .5, z - .9), (x * .9, y * .9, z)], [.08, .05, .02], 'trunk', 4)
     for x, y, z, R in lobes:
-        for _ in range(26):
-            u, a = r.uniform(-1, 1), r.uniform(0, 2 * math.pi); k = R * r.uniform(.55, 1.05); d = np.array([math.cos(a) * math.sqrt(1 - u * u), math.sin(a) * math.sqrt(1 - u * u), u])
-            c = np.array([x, y, z]) + d * k * np.array([1, 1, .8]); n = d + np.array([r.uniform(-.8, .8) for _ in range(3)]); n /= np.linalg.norm(n)
-            e = np.cross(n, [0, 0, 1.]); e /= np.linalg.norm(e) + 1e-9; f = np.cross(n, e); h = r.uniform(.42, .62)
-            q.add([[tuple(c - e * h - f * h), tuple(c + e * h - f * h), tuple(c + e * h + f * h), tuple(c - e * h + f * h)]], 'leaf')
+        for _ in range(5 if far else 17):
+            u, a = r.uniform(-.45, 1), r.uniform(0, 2 * math.pi); d = A([math.cos(a) * math.sqrt(1 - u * u), math.sin(a) * math.sqrt(1 - u * u), u]); c = A([x, y, z]) + d * R * r.uniform(.6, .95) * A([1, 1, .75])
+            n = d + A([r.uniform(-.5, .5) for _ in range(3)]); n /= np.linalg.norm(n); e = np.cross(n, [0, 0, 1.]); e /= np.linalg.norm(e) + 1e-9; f = np.cross(n, e); h = r.uniform(.95, 1.2) if far else r.uniform(.62, .84); t = r.uniform(0, 6.28); e, f = e * math.cos(t) + f * math.sin(t), f * math.cos(t) - e * math.sin(t)
+            q.add([[tuple(c - e * h - f * h), tuple(c + e * h - f * h), tuple(c + e * h + f * h), tuple(c - e * h + f * h)]], 'leaf', r.randrange(256))
     return q.done()
 
-def carfar(kind):
-    q = Quads(); L, H, cab = [(4.5, 1.42, (-1.75, -1.0, .55, 1.25)), (4.75, 1.78, (-2.2, -1.9, .6, 1.25)), (4.6, 1.5, (-1.9, -1.3, .5, 1.3))][kind]; w = .9; y = [-w, w]; sh = H * .58
-    prof = [(-L / 2, .3), (L / 2, .3), (L / 2 + .02, .55), (L / 2 - .25, sh - .08), (cab[3], sh), (cab[0], sh + .02), (-L / 2 - .02, sh - .05)]
-    for i in range(len(prof)): (x0, z0), (x1, z1) = prof[i], prof[(i + 1) % len(prof)]; q.add([[(x0, w, z0), (x0, -w, z0), (x1, -w, z1), (x1, w, z1)]][0:1], 'paint') if i else None
-    for s in (-1, 1):
-        f = [[(-L / 2, s * w, .3), (L / 2, s * w, .3), (L / 2 - .25, s * w, sh - .08), (-L / 2, s * w, sh - .05)]]; q.add(f if s < 0 else [f[0][::-1]], 'paint')
-        c = [[(cab[0], s * w, sh), (cab[3], s * w, sh), (cab[2], s * w * .78, H), (cab[1], s * w * .78, H)]]; q.add(c if s < 0 else [c[0][::-1]], 'carglass')
-    q.add([[(cab[3], -w, sh), (cab[3], w, sh), (cab[2], w * .78, H), (cab[2], -w * .78, H)], [(cab[0], w, sh), (cab[0], -w, sh), (cab[1], -w * .78, H), (cab[1], w * .78, H)]], 'carglass')
-    q.add([[(cab[1], -w * .78, H), (cab[2], -w * .78, H), (cab[2], w * .78, H), (cab[1], w * .78, H)]], 'paint')
-    for x in (-L * .3, L * .31):
+def car(kind, far=False):
+    """Saloon, large SUV or hatchback, lofted from rounded sections so that light rolls over it; the shader smooths it."""
+    q = Quads(); L, H, wh, cab, w = [(4.8, 1.44, .33, (-1.72, -.95, .30, 1.10), .91), (5.0, 1.88, .39, (-2.28, -1.98, .28, 1.02), .98), (4.15, 1.50, .32, (-1.90, -1.48, .28, 1.08), .89)][kind]; h = L / 2; belt = H * .63; npt = 8 if far else 16
+    X = [-1, -.955, -.86, -.62, -.2, .25, .5, .72, .88, .965, 1] if not far else [-1, -.9, -.3, .45, .85, 1]
+    top = lambda u: np.interp(u, [-1, -.955, -.86, -.62, 0, .44, .72, .88, .965, 1], [.70, .86, .97, 1.0, 1.0, .97, .88, .80, .70, .55]) * belt if kind != 1 else np.interp(u, [-1, -.955, -.86, 0, .40, .72, .90, .97, 1], [.62, .92, 1., 1.0, .99, .94, .88, .74, .55]) * belt
+    wid = lambda u: w * (1 - .16 * abs(u) ** 7 - (.10 if u > 0 else .05) * abs(u) ** 3); low = lambda u: .24 + .10 * abs(u) ** 6 + (.05 if kind == 1 else 0)
+    def sec(u):  # shoulders sharper than the sill
+        R = []
+        for i in range(npt):
+            a = 2 * math.pi * (i + .5) / npt; c, s = math.cos(a), math.sin(a); p = 4.5; y = wid(u) * math.copysign(abs(c) ** (2 / p), c); m = (top(u) + low(u)) / 2; z = m + (top(u) - low(u)) / 2 * math.copysign(abs(s) ** (2 / p), s); R.append((u * h, y * (1 - .05 * max(0, (z - m) / m)), z))
+        return R
+    S = [sec(u) for u in X]
+    for a, b in zip(S, S[1:]): q.add([[a[i], b[i], b[(i + 1) % npt], a[(i + 1) % npt]] for i in range(npt)][::1], 'paint')
+    for e, sg in ((S[0], 1), (S[-1], -1)): k = npt // 2 - 1; q.add([[e[i], e[i + 1], e[npt - 2 - i], e[npt - 1 - i]][::sg] for i in range(k)], 'paint')
+    n2 = 8 if far else 18
+    def ring(z, k, ins):
+        x0, x1 = cab[0] + (cab[1] - cab[0]) * k, cab[3] + (cab[2] - cab[3]) * k; m, e, y = (x0 + x1) / 2, (x1 - x0) / 2, w * .93 - ins; R = []
+        for i in range(n2): a = 2 * math.pi * (i + .5) / n2; c, s = math.cos(a), math.sin(a); R.append((m + e * math.copysign(abs(c) ** .46, c), y * math.copysign(abs(s) ** .40, s), z))
+        return R
+    G = [ring(belt - .05, 0, .0), ring(belt + (H - belt) * .45, .42, .07), ring(H - .10, .88, .16)]; loft(q, G, 'carglass'); T = [G[2], ring(H - .035, 1.0, .20), ring(H, 1.18, .34)]; loft(q, T, 'paint'); c = T[2]; k = n2 // 2 - 1; q.add([[c[i], c[i + 1], c[n2 - 2 - i], c[n2 - 1 - i]] for i in range(k)], 'paint')
+    m = 6 if far else 14
+    for x in (-L * .295, L * .305):
         for s in (-1, 1):
-            r = [(x + .33 * math.cos(a), s * (w + .02), .33 + .33 * math.sin(a)) for a in [2 * math.pi * k / 8 for k in range(8)]]
-            for k in range(0, 8, 2): f = [(x, s * (w + .02), .33), r[k], r[k + 1], r[(k + 2) % 8]]; q.add([f if s < 0 else f[::-1]], 'tyre')
+            for r, y, z, mat in ((wh + .06, -.004, wh + .015, 'tyre'), (wh, .025, wh, 'tyre'), (wh * .68, .035, wh, 'metal'))[:2 if far else 3]:
+                c = [(x + r * math.cos(a), s * (wid(x / h) + y), z + r * math.sin(a)) for a in [2 * math.pi * k / m for k in range(m)]]; q.add([[c[i], c[i + 1], c[m - 2 - i], c[m - 1 - i]] for i in range(m // 2 - 1)], mat)
     for s in (-1, 1):
-        yy = sorted((s * .5, s * .84)); q.add([[(L / 2 + .04, yy[0], .55), (L / 2 + .04, yy[1], .55), (L / 2 - .08, yy[1], .72), (L / 2 - .08, yy[0], .72)]], 'head'); q.add([[(-L / 2 - .04, yy[1], .6), (-L / 2 - .04, yy[0], .6), (-L / 2 - .04, yy[0], .78), (-L / 2 - .04, yy[1], .78)]], 'tail')
-    return q.done()
-
-def car(kind):
-    """Saloon, large SUV or hatchback: bevelled body, glasshouse with pillars, wheels in dark arches."""
-    q = Quads(); L, H, wh, cab = [(4.75, 1.45, .33, (-1.95, -1.25, .35, 1.2)), (4.95, 1.86, .39, (-2.3, -2.05, .45, 1.15)), (4.2, 1.52, .32, (-1.95, -1.55, .3, 1.15))][kind]; w = .92; sh = H * .60; h = L / 2
-    top = [(-h, .62), (-h + .03, sh - .10), (-h + .16, sh - .02), (cab[0], sh), (0, sh + .01), (cab[3], sh), (h - .55, sh - .09), (h - .14, sh - .20), (h, .60)]; low = [(x * .985, .26 if 0 < i < 8 else .40) for i, (x, _) in enumerate(top)]
-    loop = top + low[::-1]; m = (0, .55)
-    def ring(y, k): return [(m[0] + (x - m[0]) * (1 - .02 * k), y, m[1] + (z - m[1]) * (1 - .10 * k)) for x, z in loop]
-    R = [ring(-w, 1), ring(-w + .09, 0), ring(w - .09, 0), ring(w, 1)]
-    for a, b in zip(R, R[1:]): q.add([[a[i], a[i + 1], b[i + 1], b[i]] for i in range(len(loop) - 1)], 'paint')
-    for e in (R[0], R[3]): q.add([[e[i], e[i + 1], e[-2 - i], e[-1 - i]] for i in range(8)], 'paint')
-    def deck(z, ins, k): x0, x1 = cab[0] + (cab[1] - cab[0]) * k, cab[3] + (cab[2] - cab[3]) * k; y = w - ins; return [(x0, -y * .9, z), (x0 + .12, -y, z), ((x0 + x1) / 2, -y, z), (x1 - .15, -y, z), (x1, -y * .86, z), (x1, y * .86, z), (x1 - .15, y, z), ((x0 + x1) / 2, y, z), (x0 + .12, y, z), (x0, y * .9, z)]
-    A, B, C = deck(sh - .01, .06, 0), deck(H - .07, .20, .92), deck(H, .30, 1.06); n = len(A)
-    for i in range(n): j = (i + 1) % n; q.add([[A[i], A[j], B[j], B[i]]], 'carglass'); q.add([[B[i], B[j], C[j], C[i]]], 'paint')
-    q.add([[C[0], C[1], C[8], C[9]], [C[1], C[2], C[7], C[8]], [C[2], C[3], C[6], C[7]], [C[3], C[4], C[5], C[6]]], 'paint')
-    for i in (1, 2, 3, 6, 7, 8):
-        s = -1 if i < 5 else 1; q.add([[(A[i][0] - .035, A[i][1] + s * .012, A[i][2]), (A[i][0] + .035, A[i][1] + s * .012, A[i][2]), (B[i][0] + .03, B[i][1] + s * .012, B[i][2]), (B[i][0] - .03, B[i][1] + s * .012, B[i][2])]], 'paint' if i not in (2, 7) else 'tyre')
-    for x in (-L * .29, L * .305):
-        for s in (-1, 1):
-            for r, y, z, mat in ((wh + .07, .004, wh + .02, 'tyre'), (wh, .03, wh, 'tyre'), (wh * .66, .045, wh, 'metal'), (wh * .22, .05, wh, 'tyre')):
-                c = [(x + r * math.cos(a), s * (w + y), z + r * math.sin(a)) for a in [2 * math.pi * k / 12 for k in range(12)]]
-                q.add([[c[i], c[i + 1], c[10 - i], c[11 - i]] for i in range(5)], mat)
-    for s in (-1, 1):
-        q.add([[(-L * .2, s * (w + .006), .30), (L * .21, s * (w + .006), .30), (L * .21, s * (w + .006), .40), (-L * .2, s * (w + .006), .40)]], 'tyre')
-        q.add([[(h + .012, s * .50, .62), (h - .05, s * .86, .62), (h - .13, s * .86, sh - .22), (h - .10, s * .50, sh - .22)]], 'head'); q.add([[(-h - .012, s * .46, .70), (-h + .0, s * .87, .70), (-h + .025, s * .87, sh - .13), (-h + .01, s * .46, sh - .13)]], 'tail')
-        q.add([[(cab[3] - .25, s * (w + .02), sh + .02), (cab[3] - .12, s * (w + .16), sh + .02), (cab[3] - .12, s * (w + .16), sh + .15), (cab[3] - .25, s * (w + .02), sh + .15)]], 'paint')
-    q.add([[(h + .004, -.46, .42), (h + .004, .46, .42), (h - .02, .46, .60), (h - .02, -.46, .60)], [(-h - .004, -.8, .30), (-h - .004, .8, .30), (-h - .004, .8, .46), (-h - .004, -.8, .46)]], 'tyre')
+        zt = top(.95); q.add([[(h * .995, s * .42, zt - .16), (h * .955, s * .74, zt - .15), (h * .935, s * .75, zt - .03), (h * .972, s * .44, zt - .04)]], 'head'); zt = top(-.96); q.add([[(-h * 1.003, s * .40, zt - .20), (-h * .972, s * .76, zt - .20), (-h * .965, s * .75, zt - .07), (-h * .99, s * .40, zt - .07)]], 'tail')
+        if not far: q.add([[(cab[3] - .32, s * w * .93, belt + .01), (cab[3] - .16, s * (w + .15), belt + .02), (cab[3] - .16, s * (w + .15), belt + .15), (cab[3] - .32, s * w * .93, belt + .14)]], 'paint')
+    if not far: q.add([[(h * 1.004, -.44, .36), (h * 1.004, .44, .36), (h * .995, .44, .50), (h * .995, -.44, .50)], [(-h * 1.004, -.55, .34), (-h * 1.004, .55, .34), (-h * 1.004, .55, .42), (-h * 1.004, -.55, .42)]], 'tyre')
     return q.done()
 
 def person(kind):
@@ -320,3 +323,16 @@ class Walls(Wall):
     def pt(s, u, z, d):
         N = len(s.a); u, z, d = [np.broadcast_to(A(v, float), (N,)) for v in (u, z, d)]
         return np.column_stack([s.a[:, 0] + s.t[:, 0] * u + s.n[:, 0] * d, s.a[:, 1] + s.t[:, 1] * u + s.n[:, 1] * d, z])
+
+def footbridge(q, a, b, w, rise, lights, arches=3):
+    """A stone footbridge over the lake: humped deck, arched soffit, parapets and lantern posts."""
+    a, b = A(a, float), A(b, float); L = float(np.hypot(*(b - a))); t = (b - a) / L; nn = A((-t[1], t[0])); a, b = a - t * 1.5, b + t * 1.5; L += 3; n = max(12, arches * 10)
+    x = np.linspace(0, 1, n + 1); top = .32 + rise * np.sin(np.pi * x) ** .85; f = np.abs(np.sin(np.pi * arches * x)); under = np.where((x > .01) & (x < .99), -1.2 + (top - .55 + 1.2) * f ** .55, -1.2)
+    P = lambda i, s, z: (*(a + t * L * x[i] + nn * s * w / 2), z)
+    for i in range(n):
+        j = i + 1; q.add([[P(i, -1, top[i]), P(j, -1, top[j]), P(j, 1, top[j]), P(i, 1, top[i])]], 'g_coping'); q.add([[P(i, 1, under[i]), P(j, 1, under[j]), P(j, -1, under[j]), P(i, -1, under[i])]], 'stone')
+        for s in (-1, 1):
+            o, k = s * (1 + .5 / w), s * (1 - .2 / w)
+            q.add([[P(i, o, under[i]), P(j, o, under[j]), P(j, o, top[j] + 1.0), P(i, o, top[i] + 1.0)][::-s]], 'sand2'); q.add([[P(i, k, top[i]), P(j, k, top[j]), P(j, k, top[j] + 1.0), P(i, k, top[i] + 1.0)][::s]], 'sand2'); q.add([[P(i, k, top[i] + 1.0), P(j, k, top[j] + 1.0), P(j, o, top[j] + 1.0), P(i, o, top[i] + 1.0)][::s]], 'g_coping'); q.add([[P(i, o, under[i]), P(j, o, under[j]), P(j, s * .98, under[j]), P(i, s * .98, under[i])][::s]], 'stone')
+        if i % 5 == 0:
+            for s in (-1, 1): p = P(i, s * (1 + .15 / w), 0); block(q, p[0], p[1], .7, .7, math.atan2(t[1], t[0]), -1.2, top[i] + 1.5, 'sand2'); block(q, p[0], p[1], .34, .34, 0, top[i] + 1.5, top[i] + 2.1, 'lamp'); lights.append((p[0], p[1], top[i] + 2.5, 40, 'warm'))

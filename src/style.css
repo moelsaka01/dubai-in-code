@@ -76,9 +76,16 @@ button[aria-pressed='true'] {
   letter-spacing: 0.02em;
 }
 
-#title p {
-  margin: 4px 0 0;
-  color: var(--ink-dim);
+/* On its own dark plate: the sky behind it goes from white cloud to night. */
+#status {
+  width: fit-content;
+  margin: 6px 0 0;
+  padding: 3px 10px;
+  border-radius: 9px;
+  background: var(--glass);
+  backdrop-filter: blur(8px);
+  text-shadow: none;
+  white-space: pre-line;
 }
 
 #loading {
@@ -100,6 +107,11 @@ button[aria-pressed='true'] {
 
 #loading.done {
   opacity: 0;
+}
+
+/* Wraps the chips and the panel. On a wide window each has its own corner; on a phone they stack at the bottom. */
+#dock {
+  display: contents;
 }
 
 #chips {
@@ -188,37 +200,6 @@ button[aria-pressed='true'] {
   text-decoration: underline;
 }
 
-@media (max-width: 720px) {
-  #title {
-    right: 12px;
-  }
-
-  /* Below the title block: the status line wraps to two lines at this width. */
-  #chips {
-    top: 116px;
-    left: 12px;
-    right: 12px;
-    justify-content: flex-start;
-    max-width: none;
-  }
-
-  /* The credit and the panel take the bottom; the readout moves under the chips. */
-  #perf {
-    bottom: auto;
-    top: 190px;
-    left: 12px;
-  }
-
-  #panel {
-    bottom: 40px;
-    gap: 8px;
-    padding: 6px 10px;
-    flex-wrap: wrap;
-    justify-content: center;
-    border-radius: 18px;
-  }
-}
-
 /* ?perf overlay */
 #perf {
   position: fixed;
@@ -231,6 +212,132 @@ button[aria-pressed='true'] {
   font: 12px/1.45 ui-monospace, 'Cascadia Mono', Consolas, monospace;
   white-space: pre;
   pointer-events: none;
+}
+
+/* Phones, upright or on their side. The landmarks become one row to swipe, just above the controls, so the top of the
+   screen belongs to the towers. */
+@media (max-width: 720px), (max-height: 480px) {
+  #title {
+    top: 10px;
+    left: 12px;
+    right: 12px;
+  }
+
+  #status {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+
+  #dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 36px; /* above the credit */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none; /* the gaps still belong to the scene */
+  }
+
+  #chips {
+    position: static;
+    width: 100%;
+    max-width: none;
+    flex-wrap: nowrap;
+    justify-content: safe center;
+    padding: 2px 12px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    touch-action: pan-x;
+    pointer-events: auto;
+  }
+
+  #chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  #chips button {
+    flex: none;
+    min-height: 38px;
+    white-space: nowrap;
+  }
+
+  #panel {
+    position: static;
+    transform: none;
+    gap: 8px;
+    padding: 6px 8px 6px 12px;
+    pointer-events: auto;
+  }
+
+  #panel button {
+    min-height: 36px;
+    padding: 5px 10px;
+    font-size: 13px;
+  }
+
+  /* One row: a sun and a moon stand for the words, and the slider takes what is left. */
+  #time-label {
+    flex: 1 1 auto;
+    gap: 6px;
+  }
+
+  #time-label span {
+    font-size: 0;
+  }
+
+  #time-label span::before {
+    content: '\2600\FE0E';
+    font-size: 15px;
+  }
+
+  #time-label span:last-child::before {
+    content: '\263E\FE0E';
+  }
+
+  #time {
+    width: 100%;
+    min-width: 60px;
+    max-width: 320px;
+    height: 36px;
+  }
+
+  #perf {
+    top: 92px;
+    bottom: auto;
+    left: 12px;
+  }
+}
+
+/* On its side there is little height: landmarks and controls share one row, and the title keeps left of the tower. */
+@media (max-height: 480px) {
+  #title {
+    right: auto;
+    max-width: min(40vw, 340px);
+  }
+
+  #dock {
+    flex-direction: row;
+    bottom: 32px;
+    padding-right: 12px;
+  }
+
+  #chips {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-start;
+  }
+
+  #panel {
+    flex: 0 0 auto;
+    padding-block: 3px;
+  }
+
+  #time {
+    width: 110px;
+  }
 }
 
 /* H: recording mode. Hides the overlay; #credit is deliberately not listed (OSM attribution). */

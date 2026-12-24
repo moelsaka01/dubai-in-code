@@ -10,7 +10,7 @@ A 3D model of Dubai that runs in the browser. Downtown, about 0.8 square kilomet
 
 No buildings were modelled by hand, and there are no downloaded 3D models in it. No AI image or 3D asset generators either. The only outside artwork is CC0 pictures from Poly Haven: the ground textures, and the leaves and bark ([credits](#credits)).
 
-**Status:** v0.2.1, the realism release with a sharper picture when the view is still. The city, five landmarks, a noon-to-night slider and a 58 s camera tour all run. The tour starts over Downtown.
+**Status:** v0.2.2, the realism release with a sharper picture when the view is still and a quicker first view. The city, five landmarks, a noon-to-night slider and a 58 s camera tour all run. The tour starts over Downtown.
 
 **New in v0.2:** walls are real 3D facade modules with balconies, frames and furnished rooms, built by a Blender script and shown with depth. At night every street lamp lights the ground and walls around it, and rooms light up one by one. Glass towers and water reflect the buildings around them. Burj Khalifa is rebuilt as its real bundle of tubes, and the ground uses photographed textures.
 
@@ -44,7 +44,7 @@ Heights are known for only about 11% of buildings; the rest are estimated by dis
 1. **Data** (`scripts/`): Overpass queries are cached in `data/raw/`, then projected to local metres, cleaned, given heights, simplified, tiled on a 2 km grid and packed into compact binary files (2.8 MB in `public/data/`).
 2. **Meshing** (`src/data/`): a Web Worker decodes each tile, triangulates roofs with earcut, and builds walls, crowns, podiums, road ribbons, bridges, palms and cars.
 3. **Facades** (`blender/`): 17 wall modules, each four bays by four floors, built by a Blender script and rendered with Cycles into colour, depth and room-light maps. The building shader marches the depth map, so balconies stand out and windows sit back.
-4. **Downtown** (`blender/downtown/`, `src/world/downtown.js`): Python builds the model, Blender bakes its light once for the afternoon and once for the night. The browser has two copies: a light one, with floors and windows drawn by the shader, for distance and for phones, and a detailed one that High loads for what is within about 260 m.
+4. **Downtown** (`blender/downtown/`, `src/world/downtown.js`): Python builds the model, Blender bakes its light once for the afternoon and once for the night. The browser has two copies: a light one, with floors and windows drawn by the shader, for distance and for phones, and a detailed one for what is within about 260 m, on High only. The light copy is the first thing the page downloads and the first thing it shows; the city around it follows, then the detailed copy.
 5. **Light** (`src/shaders/`, `src/world/`, `src/post.js`): a light field from 74,535 street lamps, a camera-fitted sun shadow map, a city height map for distant shadows and reflections, an analytic sky and water, and a small bloom, SSAO, AgX tone mapping and grade chain.
 6. **Landmarks** (`src/landmarks/`): modules that generate their geometry from parameters. No model files.
 

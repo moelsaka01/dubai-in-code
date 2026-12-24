@@ -5,6 +5,7 @@
 // The light's view is a box along the sun's direction, so a tower kilometres up-sun still lands in the map
 // when its shadow falls in view. Only buildings and landmarks are drawn; the ground only receives.
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 
 const SIZE = 2048;
 const BACK = 9000; // how far up-sun the light camera sits
@@ -45,6 +46,9 @@ export function createSunShadow(renderer, env) {
     `,
   });
 
+  ahead(depthMaterial, 'later');
+  ahead(depthMaterial.clone(), 'later', { lacks: ['normal'] });
+  ahead(depthMaterial.clone(), 'later', { instanced: true });
   const forward = new THREE.Vector3(), focus = new THREE.Vector3(), toLight = new THREE.Vector3();
   const lightSpace = new THREE.Vector3();
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);

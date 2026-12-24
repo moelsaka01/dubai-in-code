@@ -12,6 +12,7 @@
 // Only Low on a device too slow for this renders straight to the canvas; every material tone-maps itself there
 // (OUTPUT chunk).
 import * as THREE from 'three';
+import { ahead } from './shaders/ahead.js';
 
 const LEVELS = 5;
 const THRESHOLD = 0.9; // scene-linear; only what exceeds it glows
@@ -242,6 +243,11 @@ export function createPost(renderer, scene, camera) {
       }
     `,
   });
+
+  for (const m of [aoMaterial, blurMaterial, brightMaterial, downMaterial, upMaterial, finalMaterial]) ahead(m, 'first');
+  ahead(finalMaterial, 'first', { canvas: true });
+  ahead(averageMaterial, 'first');
+  ahead(enlargeMaterial, 'first', { canvas: true });
 
   const fsScene = new THREE.Scene();
   const fsCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);

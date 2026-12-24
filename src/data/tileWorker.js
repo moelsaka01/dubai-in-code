@@ -28,9 +28,12 @@ self.onmessage = async (e) => {
     return;
   }
   try {
-    const res = await fetch(m.url);
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${m.url}`);
-    const buf = await res.arrayBuffer();
+    let buf = m.data; // the land comes with the message, a tile is fetched here
+    if (!buf) {
+      const res = await fetch(m.url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${m.url}`);
+      buf = await res.arrayBuffer();
+    }
     if (m.type === 'tile') {
       const out = buildTile(decodeTile(buf));
       self.postMessage({ type: 'tile', id: m.id, ...out.data }, out.transfer);

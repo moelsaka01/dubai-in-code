@@ -5,6 +5,7 @@
 // Index buffers hold major classes first, so far tiles drop residential and tertiary roads by draw range.
 // Bridges come from the worker already raised, with skirts along their edges.
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 import { COMMON, OUTPUT } from '../shaders/common.glsl.js';
 import { createLightPoints } from './lightPoints.js';
 
@@ -91,7 +92,7 @@ export function createRoads(env) {
       }
     `,
   });
-  const casingMaterial = make(true), roadMaterial = make(false);
+  const casingMaterial = make(true), roadMaterial = ahead(make(false), 'first', { lacks: ['normal'] }); // one program
 
   const lights = createLightPoints(env, { capacity: 260000, size: 1.3, power: 26 });
   group.add(lights.object);

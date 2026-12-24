@@ -9,14 +9,15 @@ import { createRoads } from './world/roads.js';
 import { createTraffic } from './world/traffic.js';
 import { createProps } from './world/props.js';
 import { createCityMap } from './world/cityMap.js';
-import { loadFacades } from './world/facades.js';
+import { loadFacades, FACADE_FILES } from './world/facades.js';
 import { createLightField } from './world/lightField.js';
 import { createSunShadow } from './world/sunShadow.js';
 import { createClouds } from './world/clouds.js';
-import { loadDowntown, HOLE, lowest, nearHole } from './world/downtown.js';
+import { loadDowntown, queueDowntownShaders, firstFiles, DETAIL_FILE, HOLE, lowest, nearHole } from './world/downtown.js';
 import { createFountain } from './world/fountain.js';
 import { createLandmarks } from './landmarks/index.js';
-import { openCity } from './data/loader.js';
+import { openCity, CITY_FILES } from './data/loader.js';
+import { createDownloads } from './data/downloads.js';
 import { createControls } from './camera/controls.js';
 import { createTour, tourPose, tourTime } from './camera/tour.js';
 import { createUI } from './ui/ui.js';
@@ -24,6 +25,7 @@ import { createPerf } from './ui/perf.js';
 import { parseParams } from './ui/params.js';
 import { showFatal } from './ui/fatal.js';
 import { createPost } from './post.js';
+import { buildShaders } from './shaders/ahead.js';
 
 // ---- Tuning constants: LOD distances and the resolution governor ----
 // Everything that decides how far things draw and when the render scale changes, in one place.
@@ -60,6 +62,13 @@ const SHARP = {
   slowMs: 60,       // a device that needs longer than this for a full-size frame stays at its smooth size
 };
 const BARE_AFTER = 3; // slow windows in a row at the smallest scale before Low drops the post pipeline
+const LOADING_FRAME_MS = 100; // while the city loads and nobody moves the camera, draw this seldom: the machine has other work, and the tour comes next
+// Loading uses up a laptop's allowance of full speed, and then the machine is held back for some seconds, which is when the
+// tour would start. So it rests first, drawing seldom; longer on High, which needs the speed. The city is there to use
+// meanwhile. (Asking the machine whether it is ready does not work: a still view is quick to draw until the very moment it
+// is held back.)
+const REST_MS = { high: 9000, low: 3000 };
+const OPENING_MS = 12000; // the detailed Downtown is unpacked only after this much of the tour, so that the opening runs smoothly
 const FOV = 50;
 const FOV_UPRIGHT = 58; // taller than wide (a phone): room for the title above the spire and the controls below the lake
 // Palms and trees are drawn into the sun shadow map only while its box is narrower than this (half-width, m).
@@ -124,6 +133,7 @@ export function createApp(canvas) {
   const fountain = createFountain(env);
   scene.add(sky.object, water.object, land.object, roads.object, roads.casters, buildings.object, props.object, fountain.object);
   let traffic = null, landmarks = null, downtown = null;
+  let detailDue = false, detailWanted = null; // the detailed Downtown is fetched last: see the data section
 
   const post = createPost(renderer, scene, camera);
   const cityMap = createCityMap(renderer, env);
@@ -136,6 +146,7 @@ export function createApp(canvas) {
   let bare = false, bareCount = 0; // Low on a device too slow for the post pipeline: straight to the canvas
   const res = { enabled: true, scale: 1, sum: 0, n: 0, skip: 0, fast: 0, hold: 0, climbWait: GOVERNOR.climbWaitMs, lock: 0, lockWait: GOVERNOR.lockMs, trial: null, early: 0, start: null };
   let canvasSize = '', roomy = false;
+  let blank = true; // a canvas that changes size is empty until something is drawn on it
   function resize(scale = res.scale) {
     const w = window.innerWidth, h = window.innerHeight;
     const most = Math.min(window.devicePixelRatio || 1, QUALITY[level].dpr), dpr = most * scale;
@@ -148,6 +159,7 @@ export function createApp(canvas) {
       canvasSize = key;
       renderer.setPixelRatio(outer);
       renderer.setSize(w, h, false);
+      blank = true;
     }
     camera.aspect = w / h;
     camera.fov = w < h ? FOV_UPRIGHT : FOV;
@@ -163,6 +175,7 @@ export function createApp(canvas) {
     bare = false;
     bareCount = 0;
     if (downtown) downtown.setLevel(level);
+    fetchDetail();
     ui.setQuality(level);
     resize();
   }
@@ -184,7 +197,7 @@ export function createApp(canvas) {
     const same = now.every((v, i) => Math.abs(v - was[i]) < (i < 3 ? 0.02 : i < 7 ? 2e-5 : 1e-5));
     was.set(now);
     if (!same || !usePost || tour.playing || sharp.off || !sharp.enabled || (res.start && res.start.cost[0] > SHARP.slowMs)) return dull();
-    sharp.still += ms;
+    sharp.still += Math.min(ms, 100); // after a long pause some frames must come first: the sharp picture fades in over them
     if (sharp.still < SHARP.afterMs) return;
     if (!sharp.n) {
       roomy = true;
@@ -193,7 +206,7 @@ export function createApp(canvas) {
     } else {
       sharp.fade += Math.min(ms, 50);
       // Only frames that are slow one after another count: a single hitch (another tab, a busy machine) proves nothing.
-      if (sharp.n > 2 && ms < GOVERNOR.hitchMs) sharp.ms = sharp.ms ? sharp.ms * 0.9 + Math.min(ms, SHARP.slowMs * 2) * 0.1 : Math.min(ms, SHARP.slowMs);
+      if (sharp.n > 2 && ms < GOVERNOR.hitchMs && !(downtown && downtown.arriving)) sharp.ms = sharp.ms ? sharp.ms * 0.9 + Math.min(ms, SHARP.slowMs * 2) * 0.1 : Math.min(ms, SHARP.slowMs);
       if (sharp.n > 12 && sharp.ms > SHARP.slowMs) {
         dull();
         sharp.off = true;
@@ -248,9 +261,19 @@ export function createApp(canvas) {
     }
   }
 
+  /** A render size for the time the rest of the city still loads: one frame, timed. chooseStart() measures properly later. */
+  function guessStart() {
+    const gl = renderer.getContext(), pixel = new Uint8Array(4), t0 = performance.now();
+    frame(t0);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (res.enabled) res.scale = Math.min(1, Math.max(GOVERNOR.startScale, Math.sqrt((GOVERNOR.startMs * 1.5) / (performance.now() - t0))));
+    resize();
+  }
+
   /** Pick the render size to open with, from hidden frames of the opening view. Runs once, before the city is shown. */
   function chooseStart() {
     const gl = renderer.getContext(), pixel = new Uint8Array(4);
+    roomy = false;
     const cost = GOVERNOR.startSizes.map((scale) => {
       res.scale = scale;
       resize();
@@ -269,9 +292,6 @@ export function createApp(canvas) {
     const least = Math.max(GOVERNOR.startScale, Math.sqrt(GOVERNOR.startPixels / (canvas.width * canvas.height)));
     res.scale = fits > 0.94 ? 1 : Math.min(1, Math.max(least, fits));
     res.start = perPixel > 0.5 ? { cost, fixed, perPixel } : null;
-    res.skip = GOVERNOR.graceMs;
-    res.early = GOVERNOR.earlyMs;
-    res.sum = res.n = 0;
     resize();
   }
 
@@ -296,8 +316,10 @@ export function createApp(canvas) {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let autoTour = params.tour && !reducedMotion; // play once when the city has loaded, unless the user has already taken over
   function startTour() {
+    autoTour = false; // also when the button is pressed before the city is complete
     controls.enabled = false;
     tour.start();
+    tourSince = performance.now();
     ui.setTourPlaying(true);
   }
   function stopTour() {
@@ -370,7 +392,7 @@ export function createApp(canvas) {
     film = on ? { n: 1, most: 1e9, moving: 0, mix: 1 } : null;
     res.enabled = !on;
     if (downtown) downtown.setFilm(on);
-    renderer.setAnimationLoop(on ? null : frame);
+    renderer.setAnimationLoop(on ? null : loop);
     dull(true);
     resize(on ? 1 : res.scale);
     return film;
@@ -379,8 +401,9 @@ export function createApp(canvas) {
 
   // ---- loop ----
   let last = performance.now();
-  let loaded = false, tourPending = false;
+  let covered = true, loaded = false, resting = false, tourPending = false, tourSince = 0;
   function frame(now) {
+    if (covered) return; // behind the loading screen there is nothing to draw, and it would wait for shaders
     const last0 = last;
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     if (loaded && now > last && !sharp.n) govern(now - last);
@@ -391,7 +414,7 @@ export function createApp(canvas) {
     else controls.update(dt);
     const q = film ? FILM : QUALITY[level];
     const usePost = q.post && !bare;
-    if (loaded && !film) settle(now - last0, usePost);
+    if (!film) settle(now - last0, usePost);
     // With Downtown in front, the generic city is background: give its share of the frame to what is near.
     const inTown = !film && downtown && camera.position.y < 700 && nearHole(camera.position.x, camera.position.z, 700);
     let heavy = false; // one costly refresh a frame at most
@@ -408,7 +431,7 @@ export function createApp(canvas) {
       heavy = sunShadow.update(scene, camera, hide, buildings, downtown ? [roads.casters, downtown.casters] : [roads.casters], inTown ? q.shadowEvery * 3 : q.shadowEvery);
     }
     else env.uniforms.uSunOn.value = 0;
-    if (downtown && loaded) downtown.update(scene, camera, buildings, [water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object], heavy);
+    if (downtown) downtown.update(scene, camera, buildings, notInMaps(), heavy, dt, tour.playing || controls.busy || !loaded, tour.playing);
     buildings.update(camera, inTown ? q.lodFar * 0.4 : q.lodFar, inTown ? 0 : q.plantFar);
     props.object.visible = q.props > 0;
     if (q.props > 0) props.update(camera, inTown ? q.props * 0.4 : q.props);
@@ -418,6 +441,7 @@ export function createApp(canvas) {
     if (landmarks) landmarks.update(dt);
     cityMap.update(!!film);
     clouds.update(!!film);
+    blank = false;
     post.render(env, usePost, dt, q.ao, film || (sharp.n ? { n: sharp.n, most: SHARP.most, moving: SHARP.moving, mix: Math.min(1, sharp.fade / SHARP.fadeMs) } : null));
     if (perf) perf.tick(now - last0, now);
     if (tourPending) {
@@ -425,68 +449,138 @@ export function createApp(canvas) {
       if (autoTour) startTour();
     }
   }
-  renderer.setAnimationLoop(frame);
+  /** The loop. A still view of a city that is still loading is drawn now and then; as soon as the camera moves, every time. */
+  function loop(now) {
+    if ((!loaded || resting) && !blank && !tour.playing && !controls.busy && now - last < LOADING_FRAME_MS) return;
+    frame(now);
+  }
+  renderer.setAnimationLoop(loop);
 
   // ---- data ----
+  // On a slow line the order matters: first the light Downtown and the land, which stay behind the loading screen until
+  // they can be shown together, then the rest of the city, nearest first, and last the detailed Downtown (High only).
+  const downloads = createDownloads((stage, got, total) => ui.setProgress(stage, got, total));
+  const notInMaps = () => [water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object];
+  /** Resolves when no tour is about to play and none is in its opening. */
+  const calm = async () => { while (autoTour || (tour.playing && performance.now() - tourSince < OPENING_MS)) await new Promise((r) => { setTimeout(r, 250); }); };
+  /** The detailed Downtown, once the line is free and if this level shows it. */
+  function fetchDetail() {
+    if (!detailDue || !downtown || level !== 'high') return Promise.resolve();
+    downloads.show('detail');
+    return downtown.fetchDetail(() => buildShaders(renderer, camera, 'detail'), calm).then(() => { downloads.show(''); ui.setProgress('done'); });
+  }
+  /** Resolves when nothing more is on its way. */
+  const detailed = (async () => {
+    await new Promise((r) => { detailWanted = r; });
+    await fetchDetail();
+  })();
   const ready = (async () => {
-    const facades = loadFacades(renderer, env); // in parallel with the city; awaited before the first full frame
-    facades.catch(() => {});
-    // The modelled Downtown: High gets every slab and fin, Low the painted copy. If it cannot load, the generic city stays whole.
-    const modelled = params.downtown === false ? null : loadDowntown(renderer, env, level).catch((err) => { console.error('[downtown]', err); return null; });
-    if (modelled) {
-      env.uniforms.uHole.value.set(...HOLE);
-      controls.floor = lowest;
-    }
-    const city = await openCity();
+    downloads.plan('first', [...firstFiles(level), ...CITY_FILES]);
+    downloads.plan('detail', [DETAIL_FILE]);
+    downloads.show('first');
+    queueDowntownShaders();
+    const shaders = buildShaders(renderer, camera, 'first', scene);
+    // Downtown stands in a hole in the generic city. Only if it cannot be loaded does that city stay whole.
+    env.uniforms.uHole.value.set(...HOLE);
+    let lineFree;
+    const fetched = new Promise((r) => { lineFree = r; });
+    const modelled = loadDowntown(renderer, env, level, downloads, lineFree).catch((err) => { console.error('[downtown]', err); return null; });
+    const city = await openCity(downloads);
     landmarks = createLandmarks(env, city.landmarks, buildings.beacons);
     traffic = createTraffic(env, city.traffic, city.bridges);
+    const burj = landmarks.object.children[0]; // the generic one, first of the landmarks
+    burj.visible = false;
     scene.add(landmarks.object, traffic.object);
-    const focus = [camera.position.x, -camera.position.z]; // the start pose, or ?cam
-    const result = await city.stream({
-      focus,
-      onLand: (m) => {
-        land.setData(m);
-        props.add(m.props);
-      },
-      onTile: (m) => {
-        buildings.addTile(m.origin, m.buildings);
-        roads.addTile(m.origin, m.roads);
-        props.add(m.props);
-      },
-      onProgress: (f) => ui.setProgress(f),
+    const moreShaders = buildShaders(renderer, camera, 'first', scene);
+    let failed = 0;
+    const ground = city.land().then((m) => { land.setData(m); return m; }, (err) => { failed++; console.error('[loader] land:', err); return null; });
+
+    // The rest of the city. What arrives before Downtown is settled waits, because it has to be cut to fit.
+    await fetched;
+    downloads.plan('city', [...city.tileFiles, ...FACADE_FILES]);
+    const facades = loadFacades(renderer, env, downloads);
+    facades.catch(() => {});
+    const waiting = [];
+    let settled = false, near;
+    const nearest = new Promise((r) => { near = r; });
+    const place = (m) => {
+      if (downtown) m.buildings.beacons = downtown.keepBeacons(m.buildings.beacons);
+      const mesh = buildings.addTile(m.origin, m.buildings);
+      if (downtown && mesh) downtown.carve(mesh);
+      roads.addTile(m.origin, m.roads);
+      props.add(m.props);
+    };
+    const streamed = city.stream({
+      focus: [camera.position.x, -camera.position.z], // the start pose, or ?cam
+      onTile: (m) => (settled ? place(m) : waiting.push(m)),
+      onNear: () => near(),
     });
-    if (result.total && result.failed === result.total) throw new Error('every data file failed to load');
+    streamed.catch(() => {});
+
+    const [model, m] = await Promise.all([modelled, ground]);
+    if (model) {
+      model.replace(burj, buildings.beacons);
+      model.setLevel(level);
+      fountain.object.visible = false;
+      controls.floor = lowest;
+      scene.add(model.object, model.casters);
+      downtown = model;
+    } else {
+      env.uniforms.uHole.value.set(1e9, 1e9, -1e9, -1e9);
+    }
+    burj.visible = true;
+    settled = true;
+    if (m) props.add(m.props);
+    waiting.splice(0).forEach(place);
+    if (!model) await Promise.race([nearest, streamed]); // without it the nearest old buildings are the first view
+    await Promise.all([shaders, moreShaders]);
+    covered = false;
+    frame(performance.now()); // sends everything to the graphics card and draws the reflections, still covered
+    guessStart();
+    downloads.show('city');
+    ui.reveal();
+    const lastShaders = buildShaders(renderer, camera, 'later');
+
+    const result = await streamed;
+    result.total++; // the land
+    result.failed += failed;
+    if (result.failed === result.total) throw new Error('every data file failed to load');
+    await facades;
+    await lastShaders;
+    downloads.show('');
+    ui.setProgress('done');
     const count = city.manifest.counts.buildings.toLocaleString('en-US');
     ui.setStatus(result.failed
       ? `${result.failed} of ${result.total} data files failed to load. See the console.`
       : `${count} buildings from OpenStreetMap${touch ? '.\nDrag to orbit, pinch to zoom, two fingers to move.' : '. Drag to orbit, scroll to zoom, WASD to fly.'}`);
-    await facades;
-    const model = await modelled;
-    if (modelled && !model) {
-      env.uniforms.uHole.value.set(1e9, 1e9, -1e9, -1e9);
-      controls.floor = null;
-    }
+    // The line is free for the detailed Downtown. The tour does not wait for it: nothing in its opening is close enough to need it.
+    detailDue = true;
+    detailWanted();
+
+    // The finished city differs from the unfinished one all over (shadows, paving, trees), and finishing it holds the page
+    // up for a moment: the last picture stays on top meanwhile, and fades.
+    frame(performance.now());
+    const uncover = ui.hold(canvas);
     if (model) {
-      model.carve(buildings.object.children, landmarks.object.children[0], buildings.beacons); // the first landmark is the Burj
-      fountain.object.visible = false;
-      scene.add(model.object, model.casters);
       model.casters.visible = true;
       model.object.visible = false;
     }
     // Height, shadow and occlusion maps: every tile at full detail, without the layers that are not ground or buildings.
     buildings.update(camera, Infinity);
-    cityMap.render(scene, [sky.object, water.object, roads.object, traffic.object, buildings.beacons.object, props.object, fountain.object]);
+    cityMap.render(scene, [sky.object, ...notInMaps()]);
     lightField.render();
     props.addBoats(cityMap.waterMask());
     props.build();
     if (model) {
       model.casters.visible = false;
       model.object.visible = true;
-      downtown = model;
+      model.refresh();
     }
     loaded = true;
     const governed = res.enabled;
     res.enabled = sharp.enabled = false;
+    roomy = false; // the view stood still while loading; the tour still starts on a canvas as small as the picture (see resize)
+    dull(true);
     // Hidden night frames, one from the opening pose and one from close in (the next frame redraws the canvas before
     // anything is shown): the street lamps, the fountain and the nearer trees build their shaders and upload their
     // models here, behind the loading screen, not as hitches during the tour.
@@ -510,7 +604,18 @@ export function createApp(canvas) {
       post.render(env, true, 0, QUALITY[level].ao, { n: 1, most: 1, moving: 1, mix: 1 });
       resize();
     }
+    last = performance.now();
+    frame(last);
+    await uncover();
     if (governed) chooseStart();
+    if (autoTour) {
+      resting = true;
+      await new Promise((r) => { setTimeout(r, REST_MS[level]); });
+      resting = false;
+    }
+    res.skip = GOVERNOR.graceMs;
+    res.early = GOVERNOR.earlyMs;
+    res.sum = res.n = 0;
     res.enabled = governed;
     sharp.enabled = true;
     last = performance.now();
@@ -523,7 +628,7 @@ export function createApp(canvas) {
   });
 
   const app = {
-    renderer, scene, camera, env, controls, tour, buildings, roads, props, ready, frame, cityMap, sunShadow, res, post, sharp, setFilm,
+    renderer, scene, camera, env, controls, tour, buildings, roads, props, ready, detailed, frame, cityMap, sunShadow, res, post, sharp, setFilm,
     get landmarks() { return landmarks; },
     get downtown() { return downtown; },
     setQuality,

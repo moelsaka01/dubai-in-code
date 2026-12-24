@@ -23,8 +23,14 @@
     <meta name="twitter:image:alt" content="Burj Khalifa and Downtown Dubai at dusk, drawn live in the browser" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body>
+  <body class="covered">
     <canvas id="scene"></canvas>
+
+    <div id="cover" class="waiting">
+      <p id="cover-title">Dubai in Code</p>
+      <div id="cover-loading" role="progressbar" aria-label="Loading Downtown" aria-valuemin="0" aria-valuemax="100"><div id="cover-bar"></div></div>
+      <p id="cover-text">Connecting…</p>
+    </div>
 
     <header id="title">
       <h1>Dubai in Code</h1>

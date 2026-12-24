@@ -11,6 +11,7 @@
 // glass, redrawn when the hour changes, and a mirrored view for the lake.
 import * as THREE from 'three';
 import { COMMON, OUTPUT } from '../shaders/common.glsl.js';
+import { ahead } from '../shaders/ahead.js';
 import { createFountain } from './fountain.js';
 
 const EAST = 7754, NORTH = 5782.5, GROUND = 1.5, WATER = GROUND - 0.9;
@@ -22,6 +23,9 @@ const SMALL_FAR = { man: 420, robe: 420, abaya: 420, child: 420, bollard: 260, b
 const AFAR = 950;                      // metres from the middle of the area: beyond this it is drawn in a few large pieces
 const PLANT_FAR = 150, CAR_FAR = 170;  // beyond these palms and trees, and cars, are the lighter copies
 const REFLECT = 0.36;                  // lake mirror, relative to the frame
+const FEED = 3 << 20;                  // bytes of the detailed copies sent to the graphics card per frame (four times that when nothing moves),
+const WARM = 6;                        // then blocks drawn once, all but unseen, per frame
+const ARRIVE = 1.1;                    // seconds over which the blocks in view then change to their detailed copy
 
 /** The rectangle in scene coordinates: x0, z0, x1, z1. */
 export const HOLE = [EAST + REGION[0], -(NORTH + REGION[3]), EAST + REGION[2], -(NORTH + REGION[1])];
@@ -116,7 +120,16 @@ const LIGHT = /* glsl */ `
 `;
 
 /** Shader names for the palette, so the code below reads as materials and not as numbers. */
-const defines = (palette) => palette.map(([name], i) => `#define M_${name} ${i}`).join('\n');
+const defines = (names) => names.map((name, i) => `#define M_${name} ${i}`).join('\n');
+
+// While the detailed copies of the blocks in view arrive, each pixel shows either the old copy or the new one, and the
+// share of new ones grows. The pattern differs from frame to frame, so to the eye it is an even fade.
+const FADE = /* glsl */ `
+  #ifdef FADE
+    uniform vec3 uFade; // share that is new, 1 for the new copy and 0 for the old, a shift for this frame
+    float dither(vec2 p) { return fract(52.9829189 * fract(dot(p + uFade.z, vec2(0.06711056, 0.00583715)))); }
+  #endif
+`;
 
 // What building walls share: haze, reflections, and rooms behind the glass.
 const WALLS = /* glsl */ `
@@ -168,6 +181,7 @@ const PAINTED = (palette) => /* glsl */ `
   ${defines(palette)}
   ${LIGHT}
   ${WALLS}
+  ${FADE}
   varying vec3 vWorldPos;
   varying vec3 vN;
   varying vec2 vUv;
@@ -180,6 +194,9 @@ const PAINTED = (palette) => /* glsl */ `
   flat varying vec4 vStyle;
   flat varying vec4 vGrid;
   void main() {
+    #ifdef FADE
+      if ((dither(gl_FragCoord.xy) < uFade.x) != (uFade.y > 0.5)) discard;
+    #endif
     int m = int(vInfo.x + 0.5);
     vec3 n = normalize(vN), toCam = cameraPosition - vWorldPos, V = normalize(toCam);
     float dist = length(toCam);
@@ -241,6 +258,7 @@ const fragment = (palette) => /* glsl */ `
   ${defines(palette)}
   ${LIGHT}
   ${WALLS}
+  ${FADE}
   uniform float uClip;
   uniform sampler2D uFoliage;
   varying vec3 vWorldPos;
@@ -262,6 +280,9 @@ const fragment = (palette) => /* glsl */ `
   }
 
   void main() {
+    #ifdef FADE
+      if ((dither(gl_FragCoord.xy) < uFade.x) != (uFade.y > 0.5)) discard;
+    #endif
     #ifdef CUTOUT
       if (vWorldPos.y < uClip) discard; // only here: a discard costs the early depth test
     #endif
@@ -490,26 +511,48 @@ const quadIndex = (n) => {
   return new THREE.BufferAttribute(index, 1);
 };
 
-/** @param {'high' | 'low'} level Low never loads the detailed buildings and takes smaller light maps */
-export async function loadDowntown(renderer, env, level = 'high') {
-  const base = new URL('downtown/', document.baseURI), high = level === 'high';
+// The names of the palette in town.bin, in order, written into the build (vite.config.js): the shaders depend on them, and
+// with them here the shaders can be built while the model is still on its way.
+const PALETTE = typeof __PALETTE__ === 'undefined' ? null : __PALETTE__;
+const KINDS = { wall: {}, painted: { PAINTED: 1 }, wallFade: { FADE: 1 }, paintedFade: { PAINTED: 1, FADE: 1 }, floor: { FLAT: 1 }, lake: { FLAT: 1 }, thing: { INSTANCED: 1 }, plant: { INSTANCED: 1, CUTOUT: 1 } };
+const makeMaterial = (kind, names, uniforms) => new THREE.ShaderMaterial({
+  uniforms, defines: { LEAF: names.indexOf('leaf').toFixed(1), ...KINDS[kind] }, vertexShader: VERTEX,
+  fragmentShader: kind === 'lake' ? WATER_FRAGMENT : (kind.startsWith('painted') ? PAINTED : fragment)(names), side: KINDS[kind].INSTANCED || KINDS[kind].FLAT ? THREE.DoubleSide : THREE.FrontSide,
+});
+/** Have the shaders built ahead: the ones of the light copy for the first view, the change to the detailed one for later. */
+export function queueDowntownShaders() {
+  if (!PALETTE) return;
+  for (const kind of ['painted', 'wall', 'floor', 'lake', 'plant', 'thing']) ahead(makeMaterial(kind, PALETTE, {}), kind === 'thing' ? 'later' : 'first', { lacks: ['normal', 'position'] });
+  for (const kind of ['paintedFade', 'wallFade']) ahead(makeMaterial(kind, PALETTE, {}), 'detail', { lacks: ['normal', 'position'] });
+}
+
+const small_ = (level) => (level === 'high' ? '' : '-s');
+/** What must be here before Downtown can be shown, in the order it is asked for. */
+export const firstFiles = (level) => ['town.bin', `light-day${small_(level)}.webp`, `light-night${small_(level)}.webp`, 'foliage.webp', 'lake.webp'].map((f) => `downtown/${f}`);
+export const DETAIL_FILE = 'downtown/detail.bin';
+
+/**
+ * Load the light copy of Downtown and build it. The detailed copy comes later: see fetchDetail().
+ * @param {'high' | 'low'} level Low takes smaller light maps and leaves out the smallest things
+ * @param {Function} onFetched called when the files are here, or cannot be had: from then on the line is free for others
+ */
+export async function loadDowntown(renderer, env, level, downloads, onFetched) {
+  const high = level === 'high';
   const worker = new Worker(new URL('./downtownWorker.js', import.meta.url), { type: 'module' }), waiting = new Map();
   worker.onmessage = ({ data }) => { const w = waiting.get(data.id); waiting.delete(data.id); if (data.error) w[1](new Error(data.error)); else w[0](data); };
   worker.onerror = (e) => { for (const w of waiting.values()) w[1](new Error(e.message || 'the Downtown worker stopped')); waiting.clear(); };
-  const unpacked = (name) => new Promise((ok, no) => { waiting.set(name, [ok, no]); worker.postMessage({ id: name, url: new URL(name, base).href }); });
-  const picture = async (name, options = {}) => {
-    const res = await fetch(new URL(name, base));
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${name}`);
-    const t = new THREE.Texture(await createImageBitmap(await res.blob(), { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' }));
+  const unpacked = (name, file) => new Promise((ok, no) => { waiting.set(name, [ok, no]); worker.postMessage({ id: name, file }); });
+  const picture = async (file, options = {}) => {
+    const t = new THREE.Texture(await createImageBitmap(await file, { imageOrientation: 'flipY', colorSpaceConversion: 'none', premultiplyAlpha: 'none' }));
     t.flipY = false;
     t.anisotropy = high ? 8 : 2;
     Object.assign(t, options);
     t.needsUpdate = true;
     return t;
   };
-  const small_ = high ? '' : '-s', detail = high ? unpacked('detail.bin') : null;
-  if (detail) detail.catch(() => {}); // reported by whoever awaits it
-  const [{ head, sets, index: townIndex, places }, dayMap, nightMap, foliage, lakeMap] = await Promise.all([unpacked('town.bin'), picture(`light-day${small_}.webp`), picture(`light-night${small_}.webp`), picture('foliage.webp', { wrapS: THREE.ClampToEdgeWrapping }), picture('lake.webp')]);
+  const files = firstFiles(level).map((path) => downloads.get(path));
+  Promise.all(files).catch(() => {}).then(onFetched);
+  const [{ head, sets, index: townIndex, places }, dayMap, nightMap, foliage, lakeMap] = await Promise.all([files[0].then((file) => unpacked('town', file)), picture(files[1]), picture(files[2]), picture(files[3], { wrapS: THREE.ClampToEdgeWrapping }), picture(files[4])]);
   const [w, s, e, n] = head.region;
   const cube = new THREE.WebGLCubeRenderTarget(high ? 256 : 128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const dummy = new THREE.WebGLCubeRenderTarget(1);
@@ -527,16 +570,17 @@ export async function loadDowntown(renderer, env, level = 'high') {
     uTable: { value: lookup }, uMirror: { value: cube.texture }, uClip: { value: -1e4 }, uMirrorOn: { value: 0 },
     uHaze: { value: new THREE.Color() }, uReflection: { value: mirror.texture }, uReflectMatrix: { value: new THREE.Matrix4() },
   };
-  const uniforms = { ...env.uniforms, ...own }, LEAF = head.palette.findIndex(([k]) => k === 'leaf').toFixed(1);
-  const frag = fragment(head.palette);
-  const make = (defs, extra = {}, fragmentShader = frag) => new THREE.ShaderMaterial({ uniforms: { ...uniforms, ...extra }, defines: { LEAF, ...defs }, vertexShader: VERTEX, fragmentShader, side: defs.INSTANCED || defs.FLAT ? THREE.DoubleSide : THREE.FrontSide });
+  const names = head.palette.map(([name]) => name);
+  const make = (kind, extra = {}) => makeMaterial(kind, names, { ...env.uniforms, ...own, ...extra });
 
   const group = new THREE.Group(), town = new THREE.Group(), ground = new THREE.Group(), small = new THREE.Group();
   group.add(town, ground, small);
   const still = (mesh) => { mesh.matrixAutoUpdate = false; return mesh; };
 
   // ---- buildings: a group is a tower, a low block or a square of ground, and has a distant and a detailed copy ----
-  const wall = make({}), painted = make({ PAINTED: 1 }, {}, PAINTED(head.palette)), blocks = new Map();
+  const wall = make('wall'), painted = make('painted'), blocks = new Map();
+  const fadeIn = { uFade: { value: new THREE.Vector3(0, 1, 0) } }, fadeOut = { uFade: { value: new THREE.Vector3(0, 0, 0) } };
+  const [wallIn, wallOut, paintedOut] = [make('wallFade', fadeIn), make('wallFade', fadeOut), make('paintedFade', fadeOut)];
   const box = (r) => new THREE.Box3(new THREE.Vector3(r[6] + EAST, r[8] + GROUND, -(r[10] + NORTH)), new THREE.Vector3(r[9] + EAST, r[11] + GROUND, -(r[7] + NORTH)));
   const lit = (d) => ({ aPos: new THREE.BufferAttribute(d.pos, 4), aNormal: new THREE.BufferAttribute(d.nor, 4, true), aDay: new THREE.BufferAttribute(d.day, 4, true), aNight: new THREE.BufferAttribute(d.night, 4, true) });
   const part = (attrs, index, start, count, material, bounds) => {
@@ -569,20 +613,78 @@ export async function loadDowntown(renderer, env, level = 'high') {
     rest.frustumCulled = false; rest.visible = false; rest.renderOrder = -110;
     town.add(rest);
   }
-  const addDetail = ({ head: h, sets: { m }, index }) => {
-    const attrs = lit(m), ix = new THREE.BufferAttribute(index, 1);
+  // The detailed copies are 80 MB on the graphics card. They go there a piece per frame, then every block is drawn once
+  // with a single face that leaves no mark, which is when the driver really takes it, and only then may they be seen.
+  // Mostly nothing is close enough to change at that moment. If something is, on the tour it keeps its light copy until the
+  // camera has passed; for a visitor who is there to look, the blocks in view fade over. The shaders for that take two
+  // seconds of work, so they are built only then.
+  let arriving = null, share = 1, fading = 'unbuilt';
+  const unseen = Object.assign(makeMaterial('wall', names, wall.uniforms), { colorWrite: false, depthWrite: false });
+  const addDetail = ({ head: h, sets: { m }, index }, shaders) => new Promise((done) => {
+    const gl = renderer.getContext(), jobs = [], fresh = [], attrs = {};
+    for (const [name, array, type, normalized] of [['aPos', m.pos, gl.UNSIGNED_SHORT, false], ['aNormal', m.nor, gl.BYTE, true], ['aDay', m.day, gl.UNSIGNED_BYTE, true], ['aNight', m.night, gl.UNSIGNED_BYTE, true]]) {
+      const buffer = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.bufferData(gl.ARRAY_BUFFER, array.byteLength, gl.STATIC_DRAW);
+      jobs.push({ buffer, bytes: new Uint8Array(array.buffer, array.byteOffset, array.byteLength), at: 0 });
+      attrs[name] = new THREE.GLBufferAttribute(buffer, type, 4, array.BYTES_PER_ELEMENT, m.n * 4, normalized);
+    }
     for (const r of h.cells) {
       const [id, start, count, big, most, fine] = r, b = box(r);
-      const c = blocks.get(id) || { box: b, far: [null, null], close: false };
-      blocks.set(id, c);
-      c.box.union(b);
-      c.near = part(attrs, ix, start, count, wall, b);
-      c.near.visible = false;
-      c.ranks = { big, most, fine, count };
-      c.nearStart = start;
+      const mesh = part(attrs, new THREE.BufferAttribute(index.slice(start * 6, (start + count) * 6), 1), 0, count, wall, b);
+      mesh.visible = false;
+      fresh.push(() => {
+        const c = blocks.get(id) || { box: b, far: [null, null], close: false };
+        blocks.set(id, c);
+        c.box.union(b);
+        c.near = mesh;
+        c.ranks = { big, most, fine, count };
+      });
+      jobs.push({ mesh });
     }
+    arriving = { jobs, fresh, next: 0, warm: [], done, shaders };
+  });
+  /** One frame's work on the detailed copies. */
+  const receive = (dt, room, from, touring) => {
+    for (const mesh of arriving.warm) { mesh.visible = false; mesh.frustumCulled = true; mesh.material = wall; }
+    arriving.warm.length = 0;
+    const gl = renderer.getContext(), { jobs } = arriving;
+    while (room > 0 && arriving.next < jobs.length && jobs[arriving.next].buffer) {
+      const j = jobs[arriving.next], n = Math.min(room, j.bytes.length - j.at);
+      gl.bindBuffer(gl.ARRAY_BUFFER, j.buffer);
+      gl.bufferSubData(gl.ARRAY_BUFFER, j.at, j.bytes, j.at, n);
+      room -= n;
+      if ((j.at += n) < j.bytes.length) return;
+      j.bytes = null;
+      if (jobs[++arriving.next].mesh) return;
+    }
+    if (arriving.next < jobs.length) {
+      if (!group.visible) return arriving.done(); // the camera is across the city, nothing would really be drawn: go on when it is back
+      for (const { mesh } of jobs.slice(arriving.next, arriving.next + WARM)) {
+        mesh.geometry.setDrawRange(0, 6);
+        mesh.frustumCulled = false;
+        mesh.material = unseen;
+        mesh.visible = true;
+        arriving.warm.push(mesh);
+      }
+      arriving.next += WARM;
+      return;
+    }
+    if (arriving.fresh) {
+      const close = detailed && !touring && [...blocks.values()].some((c) => c.box.distanceToPoint(from) < NEAR);
+      if (close && fading !== 'ready') {
+        if (fading === 'unbuilt') { fading = 'building'; arriving.shaders().then(() => { fading = 'ready'; }); }
+        return;
+      }
+      for (const add of arriving.fresh) add();
+      arriving.fresh = null;
+      for (const c of blocks.values()) c.later = touring && c.box.distanceToPoint(from) < NEAR_KEEP;
+      share = close ? 0 : 1;
+      return;
+    }
+    share = Math.min(1, share + dt / ARRIVE);
+    if (share === 1) { arriving.done(); arriving = null; }
   };
-  if (detail) addDetail(await detail);
 
   // ---- ground, roofs and water, lit by the top-down maps ----
   const f = sets.f, water = head.palette.findIndex(([k]) => k === 'g_water');
@@ -592,8 +694,7 @@ export async function loadDowntown(renderer, env, level = 'high') {
     list.push(o + 1, o + 2, o);
     if (f.pos[o * 4 + 8] !== f.pos[o * 4 + 12] || f.pos[o * 4 + 9] !== f.pos[o * 4 + 13]) list.push(o + 2, o + 3, o);
   }
-  const lakeMaterial = make({ FLAT: 1 }, {}, WATER_FRAGMENT);
-  const [floor, lake] = [make({ FLAT: 1 }), lakeMaterial].map((material, i) => {
+  const [floor, lake] = [make('floor'), make('lake')].map((material, i) => {
     const g = new THREE.BufferGeometry();
     g.setAttribute('aPos', fPos); g.setAttribute('aNormal', fNor);
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(pick[i]), 1));
@@ -606,7 +707,7 @@ export async function loadDowntown(renderer, env, level = 'high') {
 
   // ---- palms, trees, cars, people, furniture ----
   const q = sets.i, { T, day: tD, night: tN } = places;
-  const [thing, plant] = [{ INSTANCED: 1 }, { INSTANCED: 1, CUTOUT: 1 }].map((defs) => make(defs, { uScale: { value: new THREE.Vector3(0.001, 0.001, 0.001) }, uOrigin: { value: new THREE.Vector3(-20, -20, -20) } }));
+  const [thing, plant] = ['thing', 'plant'].map((kind) => make(kind, { uScale: { value: new THREE.Vector3(0.001, 0.001, 0.001) }, uOrigin: { value: new THREE.Vector3(-20, -20, -20) } }));
   const things = [], whole = [], middle = new THREE.Vector3(EAST + 60, 0, -(NORTH - 200)), ONLY_HIGH = /^(man|robe|abaya|child|bollard|bench|lantern|streetlamp)$/; // under a pixel or two at the heights Low is seen from
   let first = 0;
   const shape = (name) => {
@@ -668,7 +769,7 @@ export async function loadDowntown(renderer, env, level = 'high') {
   group.add(fountain.object);
 
   // ---- what the old city leaves behind: only a shadow ----
-  const casters = new THREE.Group();
+  const casters = new THREE.Group(), casterMaterial = new THREE.MeshBasicMaterial();
   casters.visible = false;
   const rings = head.drop.map((r) => {
     const p = [];
@@ -694,23 +795,26 @@ export async function loadDowntown(renderer, env, level = 'high') {
   cubeCamera.position.set(EAST + 60, 90, -(NORTH - 200));
   const lens = new THREE.PerspectiveCamera(), look = new THREE.Vector3(), at3 = new THREE.Vector3(), centre = new THREE.Vector3(EAST + 60, 0, -(NORTH - 200));
   const bias = new THREE.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
-  let drawnFor = -9, face = 6, frameNo = 0, mirrorFor = '', detailed = high, film = false;
+  let drawnFor = -9, face = 6, frameNo = 0, mirrorFor = '', detailed = high, film = false, detail = null, shift = 0;
   /** Which copy of each block to draw, and how much of it; nearest first, so that what it hides costs nothing. */
   const lod = (from, reflection, near) => {
-    const afar = !film && from.distanceTo(middle) > AFAR;
+    const afar = !film && from.distanceTo(middle) > AFAR, turning = near && share < 1; // blocks close by are changing copy
     rest.visible = afar;
     for (const c of blocks.values()) {
       const d = c.box.distanceToPoint(from), order = -200 + Math.min(d, 4000) * 0.02;
-      if (near) c.close = detailed && !!c.near && (film || d < (c.close ? NEAR_KEEP : NEAR));
+      if (near && c.later && (film || d > NEAR_KEEP)) c.later = false;
+      if (near) c.close = detailed && !!c.near && !c.later && (film || d < (c.close ? NEAR_KEEP : NEAR));
       const close = near && c.close && !afar;
       if (c.near) {
         c.near.visible = close;
         c.near.renderOrder = order;
-        if (close) { const k = c.ranks; c.near.geometry.setDrawRange(c.nearStart * 6, (film ? k.count : d > DETAIL_FAR[1] ? k.most : d > DETAIL_FAR[0] ? k.fine : k.count) * 6); }
+        c.near.material = turning ? wallIn : wall;
+        if (close) { const k = c.ranks; c.near.geometry.setDrawRange(0, (film ? k.count : d > DETAIL_FAR[1] ? k.most : d > DETAIL_FAR[0] ? k.fine : k.count) * 6); }
       }
       c.far.forEach((mesh, i) => {
         if (!mesh) return;
-        mesh.visible = !close && !(afar && i);
+        mesh.visible = (!close || turning) && !(afar && i);
+        mesh.material = turning && close ? (i ? wallOut : paintedOut) : i ? wall : painted;
         mesh.renderOrder = order + i * 0.01;
         if (i) mesh.geometry.setDrawRange((c.start + c.walls) * 6, ((reflection || !high || d > 620 ? c.big : c.count) - c.walls) * 6);
       });
@@ -726,16 +830,24 @@ export async function loadDowntown(renderer, env, level = 'high') {
 
   return {
     object: group, casters, head, blocks,
-    /** The detailed copies on or off; they are fetched the first time they are asked for. */
-    setLevel(next) {
-      detailed = next === 'high';
-      if (detailed && !this.fetched && !high) { this.fetched = true; unpacked('detail.bin').then(addDetail).catch((err) => console.error('[downtown]', err)); }
+    /** The detailed copies on or off. */
+    setLevel(next) { detailed = next === 'high'; },
+    /** Get the detailed copies, the first time they are asked for. Resolves when they are in place, or when they
+     *  cannot be had. `shaders` builds the ones for the change; `calm` resolves when there is time to unpack them. */
+    fetchDetail(shaders, calm) {
+      detail ||= downloads.get(DETAIL_FILE).then(async (file) => { await calm(); return file; }).then((file) => unpacked('detail', file)).then((data) => addDetail(data, shaders))
+        .catch((err) => { console.error('[downtown]', err); detail = null; });
+      return detail;
     },
+    /** The detailed copies are on their way to the graphics card: frames take longer than this device needs. */
+    get arriving() { return !!arriving; },
+    /** The city around has changed: redraw what is reflected. */
+    refresh() { drawnFor = -9; face = 6; mirrorFor = ''; },
     /** For rendering a film frame by frame: every detail at every distance, both reflections redrawn for every frame. */
     setFilm(on) { film = on; },
-    /** Take the old buildings out of the tiles where this model stands, keeping them for the live shadow pass. */
-    carve(tiles, burj, beacons) {
-      // The red warning lights move with them, to the highest point of each new tower.
+    /** Take the place of the old Burj Khalifa, which keeps casting its shadow, and bring the red warning lights along. */
+    replace(burj, beacons) {
+      if (burj) casters.add(burj);
       beacons.filter((x, y, z) => y > 800 || !replaced(x, z));
       const tops = [];
       for (const [id, start, count, , , , , , , , , z1] of head.cells) {
@@ -746,30 +858,38 @@ export async function loadDowntown(renderer, env, level = 'high') {
         tops.push(at[0] + EAST, at[2] + GROUND + 1, -(at[1] + NORTH));
       }
       beacons.add(tops, [255, 14, 6, 255]);
+    },
+    /** The warning lights of a tile without those of the towers this model stands for: they are on the new ones. */
+    keepBeacons(xyz) {
+      const out = [];
+      for (let i = 0; i + 2 < xyz.length; i += 3) if (!replaced(xyz[i], xyz[i + 2])) out.push(xyz[i], xyz[i + 1], xyz[i + 2]);
+      return out;
+    },
+    /** Take the old buildings out of a new tile where this model stands, keeping them for the live shadow pass. */
+    carve(mesh) {
       const kept = [];
       const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], box = new THREE.Box3(new THREE.Vector3(HOLE[0] - 700, -1e4, HOLE[1] - 700), new THREE.Vector3(HOLE[2] + 700, 1e4, HOLE[3] + 700));
-      for (const mesh of tiles) {
-        const g = mesh.geometry;
-        if (!g || !g.index || !g.attributes.position || !g.boundingSphere || !box.intersectsSphere(g.boundingSphere.clone().applyMatrix4(mesh.matrix))) continue;
-        const ix = g.index.array, p = g.attributes.position;
-        for (let i = 0; i < ix.length; i += 3) {
-          for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, ix[i + k]).applyMatrix4(mesh.matrix);
-          if (!replaced((v[0].x + v[1].x + v[2].x) / 3, (v[0].z + v[1].z + v[2].z) / 3)) continue;
-          // The mall's old roof and its boxes are not where the new ones are: on that side what is low stays under the new roof.
-          const cap = Math.min(v[0].x, v[1].x, v[2].x) > HOLE[2] - 70 && Math.max(v[0].y, v[1].y, v[2].y) < 32 ? 19 : 1e4;
-          for (const c of v) kept.push(c.x, Math.min(c.y, cap), c.z);
-          ix[i + 1] = ix[i + 2] = ix[i];
-        }
-        g.index.needsUpdate = true;
+      const { index, attributes: { position: p }, boundingSphere } = mesh.geometry, ix = index.array;
+      if (!box.intersectsSphere(boundingSphere.clone().applyMatrix4(mesh.matrix))) return;
+      for (let i = 0; i < ix.length; i += 3) {
+        for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, ix[i + k]).applyMatrix4(mesh.matrix);
+        if (!replaced((v[0].x + v[1].x + v[2].x) / 3, (v[0].z + v[1].z + v[2].z) / 3)) continue;
+        // The mall's old roof and its boxes are not where the new ones are: on that side what is low stays under the new roof.
+        const cap = Math.min(v[0].x, v[1].x, v[2].x) > HOLE[2] - 70 && Math.max(v[0].y, v[1].y, v[2].y) < 32 ? 19 : 1e4;
+        for (const c of v) kept.push(c.x, Math.min(c.y, cap), c.z);
+        ix[i + 1] = ix[i + 2] = ix[i];
       }
+      index.needsUpdate = true;
+      if (!kept.length) return;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(kept, 3));
-      casters.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial()));
-      if (burj) casters.add(burj);
-      return kept.length / 9;
+      casters.add(new THREE.Mesh(g, casterMaterial));
     },
     /** Before the frame is drawn: the light of the hour, blocks by distance, and the two reflections. */
-    update(scene, camera, buildings, hide, busy = false) {
+    update(scene, camera, buildings, hide, busy = false, dt = 0, moving = true, touring = false) {
+      if (arriving) receive(dt, moving ? FEED : FEED * 4, camera.position, touring);
+      fadeIn.uFade.value.x = fadeOut.uFade.value.x = share;
+      fadeIn.uFade.value.z = fadeOut.uFade.value.z = (shift = (shift + 1) % 64) * 5.588238;
       const u = env.uniforms, dayShare = 1 - env.night, up = Math.max(u.uLightDir.value.y, 0.12);
       own.uDayRatio.value.set(u.uLightColor.value.r * up + u.uAmbSky.value.r, u.uLightColor.value.g * up + u.uAmbSky.value.g, u.uLightColor.value.b * up + u.uAmbSky.value.b).divide(sunRef).multiplyScalar(dayShare);
       own.uShadeRatio.value.set(u.uAmbSky.value.r, u.uAmbSky.value.g, u.uAmbSky.value.b).divide(skyRef).lerp(own.uDayRatio.value, 0.2).multiplyScalar(dayShare); // a fifth is sunlight off other walls

@@ -2,6 +2,7 @@
 // water. None of it is on the map as objects; the tile worker decides where things go from roads, villas and
 // parks, and this module draws them as instanced meshes, one per kind per 2 km cell, shown only near the camera.
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 import { BBOX, project } from '../shared/config.js';
 import { GeoBuilder, landmarkMaterial } from '../landmarks/common.js';
 
@@ -112,6 +113,7 @@ export function createProps(env) {
       emissive = vec3(1.0, 0.8, 0.5) * 0.25 * uNight * step(1.9, vLocal.y) * step(vLocal.y, 2.6) * step(0.6, hash21(floor(vOrigin.xz)));
     `,
   });
+  for (const m of [vegetation, boatMaterial]) ahead(m, 'later', { instanced: true });
   const kinds = {
     palms: { geometry: palmGeometry(), material: vegetation, y: GROUND_Y, cells: new Map() },
     trees: { geometry: treeGeometry(), material: vegetation, y: GROUND_Y, cells: new Map() },

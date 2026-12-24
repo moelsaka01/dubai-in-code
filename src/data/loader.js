@@ -3,35 +3,51 @@
 import { TILE_SIZE, GRID_MIN } from '../shared/config.js';
 
 const IN_FLIGHT = 4;
+const NEAREST = 6; // tiles that make up the foreground
+export const CITY_FILES = ['data/manifest.json', 'data/landmarks.json', 'data/traffic.json', 'data/bridges.json', 'data/land.bin'];
+const tilePath = (t) => `data/tiles/${t.id}.bin`;
 
-async function getJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return res.json();
-}
+/**
+ * Fetch manifest, landmarks, traffic and the land. Returns them with `land()` and a `stream()` that loads all tiles.
+ * @param {ReturnType<import('./downloads.js').createDownloads>} downloads
+ */
+export async function openCity(downloads) {
+  const json = async (path) => JSON.parse(await (await downloads.get(path)).text());
+  const landFile = downloads.get('data/land.bin').then((b) => b.arrayBuffer());
+  landFile.catch(() => {}); // reported by land()
+  const [manifest, landmarks, traffic, bridges] = await Promise.all([
+    json('data/manifest.json'), json('data/landmarks.json'), json('data/traffic.json'),
+    // Bridge heights are an extra: without the file bridges still rise, they just do not join across tiles.
+    json('data/bridges.json').catch(() => ({ step: 8, nodes: [], traffic: [] })),
+  ]);
+  const newWorker = () => new Worker(new URL('./tileWorker.js', import.meta.url), { type: 'module' });
 
-/** Fetch manifest, landmarks and traffic. Returns them with a `stream()` that loads land and all tiles. */
-export async function openCity() {
-  const base = new URL('data/', document.baseURI);
-  const [manifest, landmarks, traffic] = await Promise.all(
-    ['manifest.json', 'landmarks.json', 'traffic.json'].map((f) => getJson(new URL(f, base))),
-  );
-  // Bridge heights are an extra: without the file bridges still rise, they just do not join across tiles.
-  const bridges = await getJson(new URL('bridges.json', base)).catch(() => ({ step: 8, nodes: [], traffic: [] }));
+  /** The land, unpacked. Rejects if it cannot be loaded. */
+  async function land() {
+    const data = await landFile, worker = newWorker();
+    try {
+      return await new Promise((resolve, reject) => {
+        worker.onmessage = ({ data: m }) => (m.type === 'land' ? resolve(m) : reject(new Error(m.message)));
+        worker.onerror = (e) => reject(new Error(`tile worker failed: ${e.message}`));
+        worker.postMessage({ type: 'land', id: 'land', data }, [data]);
+      });
+    } finally {
+      worker.terminate();
+    }
+  }
 
   /**
-   * @param {{ focus: [number, number], onLand: Function, onTile: Function, onProgress: Function }} h
-   *   focus = (east, north) the camera starts near; tiles load nearest first.
+   * @param {{ focus: [number, number], onTile: Function, onNear: Function }} h
+   *   focus = (east, north) the camera starts near; tiles load nearest first, and onNear is called when the nearest are in.
    */
-  function stream({ focus, onLand, onTile, onProgress }) {
+  function stream({ focus, onTile, onNear }) {
     return new Promise((resolve, reject) => {
-      const worker = new Worker(new URL('./tileWorker.js', import.meta.url), { type: 'module' });
+      const worker = newWorker();
       worker.postMessage({ type: 'bridges', nodes: bridges.nodes });
       const centre = (t) => [GRID_MIN + (t.tx + 0.5) * TILE_SIZE, GRID_MIN + (t.ty + 0.5) * TILE_SIZE];
       const dist = (t) => { const c = centre(t); return Math.hypot(c[0] - focus[0], c[1] - focus[1]); };
       const queue = manifest.tiles.slice().sort((a, b) => dist(a) - dist(b))
-        .map((t) => ({ type: 'tile', id: t.id, url: new URL(`tiles/${t.id}.bin`, base).href }));
-      queue.unshift({ type: 'land', id: 'land', url: new URL('land.bin', base).href });
+        .map((t) => ({ type: 'tile', id: t.id, url: new URL(tilePath(t), document.baseURI).href }));
       const total = queue.length;
       let done = 0, flying = 0, failed = 0;
 
@@ -50,9 +66,9 @@ export async function openCity() {
         flying--;
         done++;
         if (m.type === 'tile') onTile(m);
-        else if (m.type === 'land') onLand(m);
         else { failed++; console.error(`[loader] ${m.id}: ${m.message}`); }
-        onProgress(done / total);
+        downloads.report(tilePath(m));
+        if (done === Math.min(NEAREST, total)) onNear();
         pump();
       };
       worker.onerror = (e) => reject(new Error(`tile worker failed: ${e.message}`));
@@ -60,5 +76,5 @@ export async function openCity() {
     });
   }
 
-  return { manifest, landmarks: landmarks.landmarks, traffic, bridges, stream };
+  return { manifest, landmarks: landmarks.landmarks, traffic, bridges, land, stream, tileFiles: manifest.tiles.map(tilePath) };
 }

@@ -1,9 +1,12 @@
-// Plain DOM overlay: status line, loading bar, time slider, tour button, quality toggle, landmark chips.
+// Plain DOM overlay: loading screen, status line, loading bar, time slider, tour button, quality toggle, landmark chips.
 // The OSM credit lives in index.html and is never hidden (not even by H, which hides everything else).
 
 export function createUI({ onTime, onTour, onQuality, onLandmark }) {
   const $ = (id) => document.getElementById(id);
-  const status = $('status'), loading = $('loading'), bar = $('loading-bar');
+  const status = $('status'), cover = $('cover');
+  const bars = { first: [$('cover-loading'), $('cover-bar')], later: [$('loading'), $('loading-bar')] };
+  const mb = (bytes) => (bytes / 1e6).toFixed(1);
+  let message = '';
   const slider = $('time'), tourButton = $('tour');
   const qualityButtons = [...document.querySelectorAll('#quality button')];
 
@@ -31,13 +34,40 @@ export function createUI({ onTime, onTour, onQuality, onLandmark }) {
       return target instanceof Element && !!target.closest('#panel, #chips, #credit');
     },
     setStatus(text) {
-      status.textContent = text;
+      status.textContent = message = text;
     },
-    setProgress(f) {
-      const pct = Math.round(f * 100);
+    /** @param {'first' | 'city' | 'detail' | 'done'} stage what is loading; bytes so far and in all */
+    setProgress(stage, got = 1, total = 1) {
+      if (stage === 'detail' && got >= total) stage = 'done';
+      const [box, bar] = stage === 'first' ? bars.first : bars.later, f = total ? got / total : 0, pct = Math.floor(f * 100);
       bar.style.width = `${pct}%`;
-      loading.setAttribute('aria-valuenow', String(pct));
-      loading.classList.toggle('done', f >= 1);
+      box.setAttribute('aria-valuenow', String(pct));
+      box.classList.toggle('done', stage === 'done');
+      const count = `${mb(got)} of ${mb(total)} MB`;
+      if (stage === 'first') {
+        cover.classList.toggle('waiting', got === 0 || got >= total); // nothing to count: the bar moves by itself
+        $('cover-text').textContent = got === 0 ? 'Connecting…' : got >= total ? 'Building Downtown…' : `Loading Downtown, ${count}`;
+      } else if (stage === 'city') status.textContent = got >= total ? 'Finishing the city…' : `Loading the rest of the city, ${count}`;
+      else status.textContent = stage === 'detail' ? `${message}\nAdding fine detail to Downtown, ${count}` : message || status.textContent;
+    },
+    /** Take the loading screen away: there is something to see. */
+    reveal() {
+      cover.classList.add('gone');
+      document.body.classList.remove('covered');
+      cover.addEventListener('transitionend', () => cover.remove(), { once: true });
+    },
+    /** Keep the picture as it is now on top while the scene is worked on. Returns a function that fades it out and resolves when it has gone. */
+    hold(canvas) {
+      const still = document.createElement('canvas');
+      still.className = 'still';
+      still.width = canvas.width;
+      still.height = canvas.height;
+      still.getContext('2d').drawImage(canvas, 0, 0);
+      canvas.after(still);
+      return () => new Promise((resolve) => {
+        requestAnimationFrame(() => { still.style.opacity = 0; });
+        setTimeout(() => { still.remove(); resolve(); }, 650); // the transition in style.css, and a little
+      });
     },
     setTime(t) {
       slider.value = String(t);

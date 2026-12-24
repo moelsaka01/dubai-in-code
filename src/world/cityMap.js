@@ -8,6 +8,7 @@
 //                        through the height map; far steps read max-filtered copies so thin towers are not missed.
 // When the sun moves the shadow map is recomputed in strips over a few frames and then swapped in.
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 
 const SIZE = 2048;
 const HALF = 12000;
@@ -164,6 +165,10 @@ export function createCityMap(renderer, env) {
       }
     `,
   });
+
+  for (const m of [heightMaterial, max1Material, max2Material, cityMaterial, shadowMaterial, maskMaterial]) ahead(m, 'later');
+  ahead(heightMaterial.clone(), 'later', { lacks: ['normal'] });
+  ahead(heightMaterial.clone(), 'later', { instanced: true });
 
   let ready = false, job = null;
   const lastDir = new THREE.Vector3(0, -1, 0);

@@ -425,3 +425,22 @@ It shows more than the live site does in motion, and LAUNCH.md has the sentence 
 - **New README pictures and link preview**, drawn at 3840 x 2160 and scaled down, and a moving picture at the top.
 - **Wording:** "modelled in Blender" and "set by hand" read like hand modelling. Python scripts make every building, tree and car in Downtown, their details are values and rules in the code, and Blender calculates the light. The README, the page descriptions, the link preview and the videos now say "built with Python and Blender". For the leaves and bark, two CC0 tree packages were downloaded from Poly Haven; only pictures from one of them are used, not the models.
 - **A 48-second video with music** (`scripts/film-full.py`, `scripts/film-music.py`). A sunset comparison was cut from it: v0.1's sunset sky is more colourful than v0.2's.
+
+## v0.2.2 (Opus 5.6, 2026-12-24)
+
+On a slow connection the page showed v0.1's Burj Khalifa and Downtown for up to a minute and a quarter, then swapped them for the new ones.
+
+- **The new Downtown comes first.** Its light copy and light pictures, and the land, load before anything else, behind a loading screen. The rest of the city fills in around it, nearest first. The old buildings appear only if one of those files cannot be had.
+- **The detailed copy comes last**, on High. It goes to the graphics card a piece per frame, and close blocks fade over to it. With a still camera near the Burj, at most 0.01% of the picture changes noticeably from one frame to the next, with one hold of about 0.4 s.
+- **Real progress:** a bar and "Loading Downtown, 1.4 of 3.1 MB", counted from the bytes that have arrived.
+- **No more freezes of 6 s while loading:** about forty shaders were built one by one when first drawn. They are now built side by side during the download; the longest stop is about 1.5 s.
+- **A rest before the tour.** Loading faster used up the laptop's allowance of full speed, and the tour then opened at 10 to 40 frames a second. The page now draws seldom while it loads, and the tour starts 9 s (High) or 3 s (Low) after the last of the city; the city can be used meanwhile. The detailed copy is unpacked only after the first 12 s of the tour. First 10 s of the tour on High, four runs each in turn: 49.8 frames a second, 50.8 in v0.2.1.
+
+Time to the first view of the new Downtown, empty cache, on the development laptop (v0.2.1 one run, v0.2.2 the range of four):
+
+| | v0.2.1 | v0.2.2 |
+|---|---|---|
+| High, 1920 x 1080, 5 Mbps | 33.5 s | 7.4 to 8.3 s |
+| High, 1920 x 1080, 1.5 Mbps | 89.8 s | 20.7 to 21.0 s |
+| Low, 390 x 844, 5 Mbps | 18.6 s | 6.0 to 9.8 s |
+| Low, 390 x 844, 1.5 Mbps | 42.6 s | 18.5 to 19.4 s |

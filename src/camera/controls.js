@@ -31,13 +31,18 @@ export function createControls(camera, dom) {
   window.addEventListener('blur', () => down.clear());
 
   const forward = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.Vector3();
-  let flight = null;
+  let flight = null, touched = -1e9;
+  const touch = () => { touched = performance.now(); };
+  for (const type of ['pointerdown', 'wheel']) dom.addEventListener(type, touch, { passive: true });
+  for (const type of ['start', 'change', 'end']) orbit.addEventListener(type, touch);
 
   return {
     orbit,
     get target() { return orbit.target; },
     set enabled(v) { orbit.enabled = v; if (!v) { down.clear(); flight = null; } },
     get enabled() { return orbit.enabled; },
+    /** The view is being moved, or was a moment ago. */
+    get busy() { return !!flight || down.size > 0 || performance.now() - touched < 600; },
     /** Ease the camera to a new position and target. */
     flyTo(position, target, seconds = 1.8) {
       flight = { t: 0, seconds, p0: camera.position.clone(), q0: orbit.target.clone(), p1: position.clone(), q1: target.clone() };

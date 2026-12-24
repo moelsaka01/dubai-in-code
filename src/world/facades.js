@@ -12,10 +12,10 @@ const MAPS = [
 ];
 export const FACADE_NIGHT_MAX = 6;
 
-async function slices(url, cols, layers) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  const image = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+export const FACADE_FILES = MAPS.map(([file]) => `textures/${file}.webp`);
+
+async function slices(blob, cols, layers) {
+  const image = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const px = image.width / cols;
   const canvas = new OffscreenCanvas(px, px);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -36,10 +36,9 @@ export function emptyArrayTexture(rgba = [0, 0, 0, 255]) {
 }
 
 /** Load the atlases into env.uniforms. Resolves when they are on their way to the GPU. */
-export async function loadFacades(renderer, env) {
-  const base = new URL('textures/', document.baseURI);
+export async function loadFacades(renderer, env, downloads) {
   await Promise.all(MAPS.map(async ([file, uniform, cols, layers, srgb]) => {
-    const { data, px } = await slices(new URL(`${file}.webp`, base), cols, layers);
+    const { data, px } = await slices(await downloads.get(`textures/${file}.webp`), cols, layers);
     const t = new THREE.DataArrayTexture(data, px, px, layers);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.minFilter = THREE.LinearMipmapLinearFilter;

@@ -2,6 +2,7 @@
 // with one fetch. Computing the noise per pixel in every reflection cost several milliseconds a frame.
 // The texture is a flat map of the cloud layer overhead: a direction d lands at d.xz / (d.y + 0.12).
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 
 const SIZE = 512;
 export const CLOUD_SPAN = 24; // the map covers +-12 units of the flattened layer
@@ -43,6 +44,7 @@ export function createClouds(renderer, env) {
       }
     `,
   });
+  ahead(material, 'first');
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);

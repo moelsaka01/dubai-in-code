@@ -73,7 +73,7 @@ try {
     for (let i = 0; i < 100; i++) { await sleep(150); if (await run('!!window.__dubai').catch(() => false)) break; }
     const info = await run(`(async () => {
       const a = window.__dubai; if (!a) return { failed: 'app did not start: ' + document.body.innerText.slice(0, 200) };
-      await a.ready; a.res.enabled = false; a.res.scale = 1; window.dispatchEvent(new Event('resize'));
+      await a.ready; await a.detailed; a.res.enabled = false; a.res.scale = 1; window.dispatchEvent(new Event('resize'));
       const st = document.createElement('style'); st.textContent = 'body > *:not(canvas), #ui, .hud { opacity: 0 !important }'; 
       const next = () => new Promise(requestAnimationFrame);
       for (let i = 0; i < 50; i++) await next();

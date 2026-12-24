@@ -1,9 +1,7 @@
 // Reads the packed Downtown files off the main thread, so that unpacking three million corners never stops a frame.
-// Message in: { id, url }. Message out: { id, head, sets, index, places } or { id, error }.
-async function read(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  const buf = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+// Message in: { id, file }. Message out: { id, head, sets, index, places } or { id, error }.
+async function read(file) {
+  const buf = await new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   const size = new DataView(buf).getUint32(0, true);
   const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, size)));
   const at = (k) => {
@@ -81,9 +79,9 @@ function probe(at, tag, count) {
 
 const TALL = 0.0128 / 0.0236; // the height axis has a finer step than the ground axes
 
-self.onmessage = async ({ data: { id, url } }) => {
+self.onmessage = async ({ data: { id, file } }) => {
   try {
-    const { head, at } = await read(url), sets = {};
+    const { head, at } = await read(file), sets = {};
     if (head.arrays.mP) sets.m = unpack(at, 'm', true, TALL);
     if (head.arrays.cP) sets.c = unpack(at, 'c', true, TALL);
     if (head.arrays.fP) sets.f = unpack(at, 'f', false, TALL);

@@ -58,7 +58,7 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 640, height: Math.round(640 * H / W / 2) * 2, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: `${url}?q=high&notour` });
   for (let i = 0; i < 300; i++) { await sleep(200); if (await run('!!window.__dubai').catch(() => false)) break; }
-  await run('window.__dubai.ready.then(() => 1)');
+  await run('window.__dubai.ready.then(() => window.__dubai.detailed).then(() => 1)');
   await send('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
   await sleep(500);
   const info = await run(`(async () => {

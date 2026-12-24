@@ -1,6 +1,7 @@
 // Building tiles: one mesh per tile, one shared material, LOD by index draw range.
 // The worker sorts each tile tallest-first, so a far tile draws only its >= 40 m buildings.
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 import { buildingVertex, buildingFragment } from '../shaders/building.glsl.js';
 import { createLightPoints } from './lightPoints.js';
 
@@ -14,6 +15,7 @@ export function createBuildings(env) {
     vertexShader: buildingVertex,
     fragmentShader: buildingFragment,
   });
+  ahead(material, 'first', { lacks: ['normal'] });
   // Red aviation beacons on everything >= 150 m (positions come from the worker, landmarks add their own).
   const beacons = createLightPoints(env, { capacity: 2048, size: 1.0, power: 30, blink: 1, maxPx: 7 });
   group.add(beacons.object);
@@ -27,7 +29,7 @@ export function createBuildings(env) {
     get tileCount() { return tiles.length; },
     addTile(origin, d) {
       beacons.add(d.beacons, BEACON);
-      if (!d.index.length) return;
+      if (!d.index.length) return null;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
       g.setAttribute('aNormal', new THREE.BufferAttribute(d.normal, 4, true));
@@ -41,6 +43,7 @@ export function createBuildings(env) {
       mesh.matrixAutoUpdate = false;
       group.add(mesh);
       tiles.push({ mesh, all: d.index.length, body: d.bodyIndexCount, tall: d.tallIndexCount, centre: new THREE.Vector3(...d.center).add(mesh.position), radius: d.radius });
+      return mesh;
     },
     /**
      * @param {number} lodFar distance (m) beyond which a tile shows only its tall buildings

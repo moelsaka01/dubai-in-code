@@ -3,6 +3,7 @@
 // The ground is not one colour: the city maps say how built-up each spot is, so open desert stays sand while
 // city blocks turn to paving, and towers darken the streets between them and throw shadows across them.
 import * as THREE from 'three';
+import { ahead } from '../shaders/ahead.js';
 import { COMMON, OUTPUT } from '../shaders/common.glsl.js';
 
 export function createLand(env) {
@@ -81,13 +82,14 @@ export function createLand(env) {
     `,
   });
 
+  const materials = [ahead(make(false), 'first', { lacks: ['normal'] }), make(true)]; // one program
   function add(part, cover) {
     if (!part.index.length) return;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(part.position, 3));
     g.setAttribute('aKind', new THREE.BufferAttribute(part.kind, 1));
     g.setIndex(new THREE.BufferAttribute(part.index, 1));
-    const mesh = new THREE.Mesh(g, make(cover));
+    const mesh = new THREE.Mesh(g, materials[+cover]);
     mesh.frustumCulled = false;
     mesh.renderOrder = cover ? -39 : -40;
     group.add(mesh);

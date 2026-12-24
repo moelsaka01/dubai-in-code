@@ -16,6 +16,8 @@ export function showFatal(message, detail = '') {
   const status = document.getElementById('status');
   if (status) status.textContent = message;
   document.getElementById('loading')?.classList.add('done');
+  document.getElementById('cover')?.remove();
+  document.body.classList.remove('covered');
   document.body.classList.add('failed');
 
   let el = document.getElementById('fatal');
